@@ -1508,16 +1508,23 @@ pub async fn list_permission_rows() -> Result<Vec<PermissionListRow>, ServerFnEr
     let admin = gauge::service::actor_is_gauge_admin(&v)
         .await
         .map_err(|e| map_service_err("list permissions", e))?;
+    // One holder lookup per permission, run together. A batched gauge count would replace this.
+    let counts: Vec<Option<usize>> = if admin {
+        futures::future::join_all(permissions.iter().map(|p| {
+            let v = &v;
+            async move {
+                gauge::service::list_effective_holders(&p.id, v)
+                    .await
+                    .ok()
+                    .map(|h| h.len())
+            }
+        }))
+        .await
+    } else {
+        vec![None; permissions.len()]
+    };
     let mut rows = Vec::with_capacity(permissions.len());
-    for p in permissions {
-        let holders = if admin {
-            gauge::service::list_effective_holders(&p.id, &v)
-                .await
-                .ok()
-                .map(|h| h.len())
-        } else {
-            None
-        };
+    for (p, holders) in permissions.into_iter().zip(counts) {
         rows.push(PermissionListRow {
             display_name: if p.display_name.trim().is_empty() {
                 p.name.clone()

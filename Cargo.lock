@@ -1384,6 +1384,7 @@ dependencies = [
  "async-trait",
  "cfg-if",
  "chrono",
+ "futures",
  "gauge",
  "higgs",
  "http",
