@@ -18,6 +18,7 @@ import {
   pickPrincipal,
   pickerInput,
   pickerRow,
+  pickerRowsOfKind,
   searchPicker,
   searchPickerAnswered,
   useLook,
@@ -93,7 +94,7 @@ async function createDomain(page: Page, name: string) {
 }
 
 function serviceUserRows(list: import("@playwright/test").Locator) {
-  return list.locator('[data-testid="person-picker-row"][data-kind="service_user"]');
+  return pickerRowsOfKind(list, "service_user");
 }
 
 for (const look of LOOKS) {
@@ -124,7 +125,7 @@ for (const look of LOOKS) {
     test(`pw-gauge-grant-person-short-query-sad [${look}]`, async ({ page }) => {
       await createPermission(page, unique("PP-Short", look));
       const list = await searchPicker(page, ALLOW, "R");
-      await expect(list.locator('[data-testid="person-picker-row"][data-kind="user"]')).toHaveCount(0);
+      await expect(pickerRowsOfKind(list, "user")).toHaveCount(0);
       await expect(page.getByTestId("gauge-give-access-submit")).toBeDisabled();
     });
 
@@ -211,7 +212,7 @@ for (const look of LOOKS) {
       let list = await searchPickerAnswered(page, OWNERS, "agent");
       await expect(serviceUserRows(list)).toHaveCount(0);
       list = await searchPickerAnswered(page, OWNERS, "Deployers");
-      await expect(list.locator('[data-testid="person-picker-row"][data-kind="extra"]')).toHaveCount(0);
+      await expect(pickerRowsOfKind(list, "extra")).toHaveCount(0);
 
       // Happy: a person becomes an owner.
       await pickPrincipal(page, OWNERS, "Rae", PEOPLE.requestor);

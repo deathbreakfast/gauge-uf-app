@@ -7,6 +7,7 @@ import {
   pickerInput,
   pickerList,
   pickerRow,
+  pickerRowsOfKind,
   searchPickerAnswered,
 } from "./fixtures";
 
@@ -29,9 +30,9 @@ test.describe("e2e.search.principals", () => {
     // An empty box lists the permission groups, never the people directory.
     await pickerInput(page, PICKER).click();
     const list = await pickerList(page, PICKER);
-    await expect(list.locator('[data-testid="person-picker-row"][data-kind="extra"]').first())
+    await expect(pickerRowsOfKind(list, "extra").first())
       .toBeVisible({ timeout: 30_000 });
-    await expect(list.locator('[data-testid="person-picker-row"][data-kind="user"]')).toHaveCount(0);
+    await expect(pickerRowsOfKind(list, "user")).toHaveCount(0);
   });
 
   test("e2e.search.principals_query_user", async ({ page }) => {
@@ -44,7 +45,7 @@ test.describe("e2e.search.principals", () => {
     const list = await searchPickerAnswered(page, PICKER, "requ");
     const rae = pickerRow(list, PEOPLE.requestor);
     await expect(rae).toBeVisible({ timeout: 30_000 });
-    await expect(rae).toHaveAttribute("data-kind", "user");
+    await expect(rae).toHaveAttribute("data-value", /^user:/);
     await expect(rae).not.toContainText("@");
   });
 
@@ -58,7 +59,7 @@ test.describe("e2e.search.principals", () => {
     const list = await searchPickerAnswered(page, PICKER, "Deployers");
     const group = pickerRow(list, "Deployers", true).first();
     await expect(group).toBeVisible({ timeout: 30_000 });
-    await expect(group).toHaveAttribute("data-kind", "extra");
+    await expect(group).toHaveAttribute("data-value", /^extra:/);
   });
 
   test("e2e.search.principals_no_admin", async ({ page }) => {

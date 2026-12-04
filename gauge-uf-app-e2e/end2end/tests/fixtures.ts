@@ -553,7 +553,10 @@ export async function pickerList(page: Page, wrapperId: string): Promise<Locator
   return page.locator(`[id="${controls}"]`);
 }
 
-/** Type `text` into the picker and return its listbox. */
+/**
+ * Type `text` into the picker and return its listbox. Opens the list from the keyboard
+ * (ArrowDown) first: `fill()` sends no key events, so on its own it doesn't open it.
+ */
 export async function searchPicker(
   page: Page,
   wrapperId: string,
@@ -561,7 +564,12 @@ export async function searchPicker(
 ): Promise<Locator> {
   const input = pickerInput(page, wrapperId);
   await expect(input).toBeVisible({ timeout: 60_000 });
+  await input.focus();
+  if ((await input.getAttribute("aria-expanded")) !== "true") {
+    await input.press("ArrowDown");
+  }
   await input.fill(text);
+  await expect(input).toHaveAttribute("aria-expanded", "true");
   return pickerList(page, wrapperId);
 }
 
@@ -578,14 +586,25 @@ export async function searchPickerAnswered(
 }
 
 /**
- * Picker rows whose text includes `name`, or with `exact`, rows holding an element whose
- * whole text is `name` (so "Deployers" doesn't match "NestedDeployers").
+ * Picker rows (`role="option"`) whose text includes `name`, or with `exact`, rows holding an
+ * element whose whole text is `name` (so "Deployers" doesn't match "NestedDeployers").
  */
 export function pickerRow(list: Locator, name: string, exact = false): Locator {
-  const rows = list.getByTestId("person-picker-row");
+  const rows = list.getByRole("option");
   return exact
     ? rows.filter({ has: list.page().getByText(name, { exact: true }) })
     : rows.filter({ hasText: name });
+}
+
+/**
+ * Picker rows of one kind, by the kind prefix of their `data-value` (`user:<id>`,
+ * `service_user:<id>`, `team:<id>`, or `extra:<id>` for the host's groups).
+ */
+export function pickerRowsOfKind(
+  list: Locator,
+  kind: "user" | "service_user" | "team" | "extra",
+): Locator {
+  return list.locator(`[role="option"][data-value^="${kind}:"]`);
 }
 
 /** Search the picker for `query`, then pick the row named `name`. */

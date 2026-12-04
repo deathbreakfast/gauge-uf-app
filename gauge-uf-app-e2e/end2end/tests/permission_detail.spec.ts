@@ -318,11 +318,9 @@ for (const look of LOOKS) {
       const handle = fixtures.foreign_service_user_handle;
       await createPermission(page, `AP-SU-${look}-${Date.now()}`);
       await openAllowDialog(page);
-      // The picker matches the handle as typed; a leading "@" finds nothing yet (lepton-app's
-      // service user search doesn't drop it).
-      const list = await searchPicker(page, ALLOW_PICKER, handle);
+      const list = await searchPicker(page, ALLOW_PICKER, `@${handle}`);
       const row = list
-        .locator('[data-testid="person-picker-row"][data-kind="service_user"]')
+        .locator('[role="option"][data-value^="service_user:"]')
         .filter({ hasText: ADMIN_AGENT_NAME })
         .first();
       await expect(row).toBeVisible({ timeout: 30_000 });
