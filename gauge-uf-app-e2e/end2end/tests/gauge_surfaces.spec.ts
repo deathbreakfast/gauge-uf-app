@@ -55,6 +55,22 @@ test.describe("gauge.people", () => {
     await expect(page.getByTestId("gauge-person-requests")).toBeVisible();
   });
 
+  test("pw-gauge-person-owns-and-requests-same-height-happy", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await seedAuth(page, "admin");
+    await page.goto("/permission/people/requestor", { waitUntil: "domcontentloaded" });
+    await waitForHydrated(page);
+    // Side by side on a desktop, the two cards end level whatever their content.
+    const owns = page.getByTestId("gauge-person-owns").locator(".orbital-card");
+    const requests = page.getByTestId("gauge-person-requests").locator(".orbital-card");
+    await expect(owns).toBeVisible({ timeout: 60_000 });
+    await expect(requests).toBeVisible();
+    const [a, b] = [await owns.boundingBox(), await requests.boundingBox()];
+    expect(a && b, "both cards have a box").toBeTruthy();
+    expect(Math.abs(a!.height - b!.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(a!.y - b!.y)).toBeLessThanOrEqual(1);
+  });
+
   test("pw-gauge-people-service-users-tab-opens-page-happy", async ({ page }) => {
     // Gauge lists only the service users the viewer can see; admin owns admin-agent, which
     // gets a principal row by joining the fixture group.

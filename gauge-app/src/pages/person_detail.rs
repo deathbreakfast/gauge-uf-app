@@ -355,8 +355,8 @@ fn PersonView(page: PersonPage, refresh: RwSignal<u32>, is_admin: Signal<bool>) 
                     <div data-testid="gauge-person-side-by-side">
                         <Grid config=GridConfig::with_gaps(cols, 16, 16)>
                             <GridItem>
-                                <div data-testid="gauge-person-owns">
-                                    <Card>
+                                <div data-testid="gauge-person-owns" style="height: 100%;">
+                                    <Card fill=true>
                                         <CardHeader>"Owns"</CardHeader>
                                         <CardContent>
                                             {if owns.is_empty() {
@@ -375,8 +375,8 @@ fn PersonView(page: PersonPage, refresh: RwSignal<u32>, is_admin: Signal<bool>) 
                                 </div>
                             </GridItem>
                             <GridItem>
-                                <div data-testid="gauge-person-requests">
-                                    <Card>
+                                <div data-testid="gauge-person-requests" style="height: 100%;">
+                                    <Card fill=true>
                                         <CardHeader>"Requests"</CardHeader>
                                         <CardContent>
                                             {if requests.is_empty() {
