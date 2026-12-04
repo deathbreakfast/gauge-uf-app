@@ -654,7 +654,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1156,7 +1156,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1345,7 +1345,7 @@ dependencies = [
 [[package]]
 name = "gauge"
 version = "0.1.0"
-source = "git+https://github.com/deathbreakfast/gauge?branch=main#371d89bb9f35b1c9c092e2703f8d1e2a91ca4ec4"
+source = "git+https://github.com/deathbreakfast/gauge?branch=main#18f7c5d168e14c5ae39c94448b8f3bb6db5a809d"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2217,7 +2217,7 @@ dependencies = [
 [[package]]
 name = "lepton-app"
 version = "0.2.0"
-source = "git+https://github.com/unified-field-dev/lepton-uf-app?branch=main#f4622cf109306c29f0ace6c29bb096f7b6b16e08"
+source = "git+https://github.com/unified-field-dev/lepton-uf-app?branch=main#fdc0d151ab6d2b0e34a5da31372d670ef4dd1726"
 dependencies = [
  "async-trait",
  "cfg-if",
@@ -2377,7 +2377,7 @@ dependencies = [
 [[package]]
 name = "lepton-shell"
 version = "0.2.0"
-source = "git+https://github.com/unified-field-dev/lepton-uf-app?branch=main#f4622cf109306c29f0ace6c29bb096f7b6b16e08"
+source = "git+https://github.com/unified-field-dev/lepton-uf-app?branch=main#fdc0d151ab6d2b0e34a5da31372d670ef4dd1726"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -2878,7 +2878,7 @@ dependencies = [
 [[package]]
 name = "meson-leptos"
 version = "0.1.0"
-source = "git+https://github.com/unified-field-dev/meson?branch=main#752fbb1b2adb5f4a17183dd900f8d8d4ef169104"
+source = "git+https://github.com/unified-field-dev/meson?branch=main#9161265404e6974715caaf8a3fa60a23ac92211c"
 dependencies = [
  "axum",
  "higgs",
@@ -4087,7 +4087,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5799,7 +5799,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 [[package]]
 name = "uf-appearance"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#8f21d2e7f5e08fef98770770bd3e391517997b4a"
+source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#9c2210dda4050164f0dd30f35b2bbd31a36ed5f1"
 dependencies = [
  "icondata",
  "inventory",
@@ -5811,7 +5811,7 @@ dependencies = [
 [[package]]
 name = "uf-help"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#8f21d2e7f5e08fef98770770bd3e391517997b4a"
+source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#9c2210dda4050164f0dd30f35b2bbd31a36ed5f1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5835,7 +5835,7 @@ dependencies = [
 [[package]]
 name = "uf-help-macros"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#8f21d2e7f5e08fef98770770bd3e391517997b4a"
+source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#9c2210dda4050164f0dd30f35b2bbd31a36ed5f1"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -5846,7 +5846,7 @@ dependencies = [
 [[package]]
 name = "uf-integrations"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#8f21d2e7f5e08fef98770770bd3e391517997b4a"
+source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#9c2210dda4050164f0dd30f35b2bbd31a36ed5f1"
 dependencies = [
  "icondata",
  "inventory",
@@ -5914,7 +5914,7 @@ dependencies = [
 [[package]]
 name = "uf-product"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#8f21d2e7f5e08fef98770770bd3e391517997b4a"
+source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#9c2210dda4050164f0dd30f35b2bbd31a36ed5f1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5954,7 +5954,7 @@ dependencies = [
 [[package]]
 name = "uf-product-macros"
 version = "0.1.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#8f21d2e7f5e08fef98770770bd3e391517997b4a"
+source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#9c2210dda4050164f0dd30f35b2bbd31a36ed5f1"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -5982,7 +5982,7 @@ dependencies = [
 [[package]]
 name = "uf-search-core"
 version = "0.1.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#8f21d2e7f5e08fef98770770bd3e391517997b4a"
+source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#9c2210dda4050164f0dd30f35b2bbd31a36ed5f1"
 dependencies = [
  "anyhow",
  "serde",
@@ -6444,7 +6444,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

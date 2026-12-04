@@ -4,7 +4,8 @@
 //! already holds the permission (and the viewer can change that group), the dialog suggests
 //! adding the person to it instead of a direct grant, so access stays in one place.
 //!
-//! From a person: search groups and permissions by name, groups first.
+//! From a person: search groups and permissions by name, groups first. A permission given
+//! this way can carry a note for the activity log.
 //!
 //! Every change goes through the code dialog, which names what it confirms.
 
@@ -16,7 +17,7 @@ use uf_product::components::Caption1;
 use uf_product::primitives::{
     Button, ButtonAppearance, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface,
     DialogTitle, Field, Flex, FlexGap, Input, InputAppearance, MessageBar, MessageBarBody,
-    MessageBarIntent, MessageBarLayout, MessageBarTitle, Radio, RadioGroup,
+    MessageBarIntent, MessageBarLayout, MessageBarTitle, Radio, RadioGroup, Textarea,
 };
 
 use crate::components::error_bar::MaybeErrorBar;
@@ -27,7 +28,7 @@ use crate::pages::shared::words::first_name;
 use crate::pages::step_up::{spawn_with_fresh_totp_to, spawn_with_step_up_to};
 use crate::server::{
     add_group_service_user, add_group_user, add_permission_group, add_permission_user,
-    list_permissions, search_group_options, SUPER_USER_GROUP_ID,
+    list_permissions, search_group_options, MAX_GRANT_NOTE_CHARS, SUPER_USER_GROUP_ID,
 };
 
 /// The permission access is given to.
@@ -83,10 +84,25 @@ pub fn give_action(target: &PickTarget, choice: Option<&str>) -> Option<GiveActi
     }
 }
 
-/// Run `action`, asking for the code; `confirm` names it in the code dialog.
+/// A note as sent: trimmed, `None` when blank.
+#[must_use]
+pub fn grant_note(note: &str) -> Option<String> {
+    let note = note.trim();
+    (!note.is_empty()).then(|| note.to_string())
+}
+
+/// Whether `note` is over [`MAX_GRANT_NOTE_CHARS`] once trimmed.
+#[must_use]
+pub fn note_too_long(note: &str) -> bool {
+    note.trim().chars().count() > MAX_GRANT_NOTE_CHARS
+}
+
+/// Run `action`, asking for the code; `confirm` names it in the code dialog. `note` goes with
+/// a direct grant to a user, the only change Gauge keeps a note for here.
 fn run_give(
     action: GiveAction,
     permission_id: String,
+    note: Option<String>,
     confirm: String,
     error: RwSignal<Option<String>>,
     done: Callback<()>,
@@ -110,7 +126,7 @@ fn run_give(
         }),
         GiveAction::UserToAllowList { user } => {
             spawn_with_step_up_to(confirm, error, done, move || {
-                add_permission_user(permission_id.clone(), user.clone())
+                add_permission_user(permission_id.clone(), user.clone(), note.clone())
             });
         }
         GiveAction::GroupToAllowList { group } => {
@@ -215,7 +231,7 @@ pub fn GiveAccessDialog(
             reset();
             on_done.run(notice.clone());
         });
-        run_give(action, p.id, confirm, error, done);
+        run_give(action, p.id, None, confirm, error, done);
     };
 
     view! {
@@ -332,7 +348,13 @@ pub fn GiveAccessToPersonDialog(
 ) -> impl IntoView {
     let query = RwSignal::new(String::new());
     let choice = RwSignal::new(None::<String>);
+    let note = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
+    // Gauge keeps a note with a permission given to a person; group joins have none.
+    let takes_note = move || {
+        principal.with(|p| p.kind != GaugeKind::ServiceUser)
+            && choice.with(|c| c.as_deref().is_some_and(|v| v.starts_with("perm:")))
+    };
     let options = crate::pages::shared::local_resource(
         move || query.get().trim().to_string(),
         |q| async move {
@@ -400,14 +422,20 @@ pub fn GiveAccessToPersonDialog(
             ));
             return;
         };
+        let sent_note = if takes_note() {
+            grant_note(&note.get())
+        } else {
+            None
+        };
         let notice = format!("{confirm} done.");
         let done = Callback::new(move |()| {
             open.set(false);
             choice.set(None);
             query.set(String::new());
+            note.set(String::new());
             on_done.run(notice.clone());
         });
-        run_give(action, permission_id, confirm, error, done);
+        run_give(action, permission_id, sent_note, confirm, error, done);
     };
     view! {
         <Dialog open=open>
@@ -435,6 +463,18 @@ pub fn GiveAccessToPersonDialog(
                                     Err(e) => view! { <MaybeErrorBar error=RwSignal::new(Some(e.to_string())) what="groups and permissions" /> }.into_any(),
                                 })}
                             </Suspense>
+                            <Show when=takes_note>
+                                <div data-testid="gauge-give-person-note">
+                                    <Field label="Note for the activity log">
+                                        <Textarea bind=note />
+                                    </Field>
+                                    <Caption1>{move || if note_too_long(&note.get()) {
+                                        format!("Keep the note to {MAX_GRANT_NOTE_CHARS} characters or fewer.")
+                                    } else {
+                                        "Optional. It shows with this change on the Activity page.".to_string()
+                                    }}</Caption1>
+                                </div>
+                            </Show>
                             <MessageBar intent=MessageBarIntent::Info layout=MessageBarLayout::Multiline>
                                 <MessageBarBody>
                                     <MessageBarTitle>"Groups first"</MessageBarTitle>
@@ -451,7 +491,8 @@ pub fn GiveAccessToPersonDialog(
                         </Button>
                         <Button
                             appearance=ButtonAppearance::Primary
-                            disabled=Signal::derive(move || choice.get().is_none())
+                            attr:data-testid="gauge-give-person-submit"
+                            disabled=Signal::derive(move || choice.get().is_none() || (takes_note() && note_too_long(&note.get())))
                             on_click=Callback::new(give)
                         >
                             "Give access"
@@ -485,6 +526,26 @@ mod tests {
             give_action(&PickTarget::Group("g2".into()), Some("g1")),
             Some(GiveAction::GroupToAllowList { group: "g2".into() })
         );
+    }
+
+    #[test]
+    fn note_is_trimmed_and_blank_is_none_happy() {
+        assert_eq!(
+            grant_note("  covering for Sol  "),
+            Some("covering for Sol".into())
+        );
+        assert_eq!(grant_note("   "), None);
+        assert!(!note_too_long(&"a".repeat(MAX_GRANT_NOTE_CHARS)));
+    }
+
+    #[test]
+    fn note_over_the_limit_sad() {
+        assert!(note_too_long(&"a".repeat(MAX_GRANT_NOTE_CHARS + 1)));
+        // Surrounding space doesn't count.
+        assert!(!note_too_long(&format!(
+            "  {}  ",
+            "a".repeat(MAX_GRANT_NOTE_CHARS)
+        )));
     }
 
     #[test]

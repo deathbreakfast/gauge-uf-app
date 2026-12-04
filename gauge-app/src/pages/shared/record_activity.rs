@@ -6,7 +6,7 @@
 
 use gauge::types::{RecordKind, RecordRef};
 use leptos::prelude::*;
-use uf_product::components::{Body1, EmptyState};
+use uf_product::components::{Body1, Caption1, EmptyState};
 use uf_product::primitives::{
     Flex, FlexGap, Link, SkeletonItem, Table, TableBody, TableCell, TableHeader, TableHeaderCell,
     TableRow,
@@ -80,7 +80,14 @@ pub fn RecordActivity(
                                         <TableRow attr:data-testid="gauge-record-activity-row">
                                             <TableCell>{when_view(row.at.to_rfc3339())}</TableCell>
                                             <TableCell><Body1>{row.actor_label}</Body1></TableCell>
-                                            <TableCell><Body1>{row.summary}</Body1></TableCell>
+                                            <TableCell>
+                                                <Flex vertical=true gap=FlexGap::Size(0)>
+                                                    <Body1>{row.summary}</Body1>
+                                                    {row.note.map(|note| view! {
+                                                        <span data-testid="gauge-record-activity-note"><Caption1>{note}</Caption1></span>
+                                                    })}
+                                                </Flex>
+                                            </TableCell>
                                         </TableRow>
                                     }).collect_view()}
                                 </TableBody>

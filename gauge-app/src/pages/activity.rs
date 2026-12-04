@@ -376,6 +376,7 @@ mod tests {
                 label: "Release Captains".into(),
             },
             kind: ActivityKind::Membership,
+            note: None,
         }
     }
 

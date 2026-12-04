@@ -48,6 +48,10 @@ test.describe("e2e.perm.detail", () => {
     await expect(page.locator("#gauge-perm-detail-header").getByText("ApproveRelease", { exact: true })).toBeVisible();
     await expect(page.getByTestId("gauge-perm-facts").getByText("Owners of Approve releases")).toBeVisible();
     await expect(page.locator("#gauge-perm-give").getByRole("button", { name: "Give access" })).toBeVisible();
+    // Created shows as an Orbital date, not raw RFC 3339 text.
+    const created = page.getByTestId("gauge-perm-created");
+    await expect(created.getByText("Created", { exact: true })).toBeVisible();
+    await expect(created.locator("time[datetime]")).toBeVisible();
   });
 
   test("e2e.perm.detail.who_has_access_nested_path", async ({ page }) => {
@@ -199,5 +203,67 @@ test.describe("e2e.perm.detail", () => {
     await expect(dialog.getByTestId("step-up-error")).toContainText("Codes change every 30 seconds");
     await expect(dialog.getByTestId("step-up-error")).not.toContainText("STEP_UP");
     await dialog.getByTestId("step-up-cancel").getByRole("button").click();
+  });
+});
+
+/** Create a permission in Ops and land on its page. */
+async function createPermission(page: Page, name: string) {
+  await page.goto("/permission/create-permission", { waitUntil: "domcontentloaded" });
+  await waitForHydrated(page);
+  await page.locator("#gauge-create-perm-name input").fill(name);
+  await page.getByLabel(/Description/i).fill("allow list picker e2e");
+  await page.locator("select").first().selectOption({ label: "Ops" });
+  await page.locator("#gauge-create-perm-submit").getByRole("button").click();
+  await expect(page).toHaveURL(/\/permission\/permissions\/[^/]+$/, { timeout: 60_000 });
+  await waitForHydrated(page);
+}
+
+test.describe("e2e.perm.note", () => {
+  test("e2e.perm.note.person_dialog_note_in_activity", async ({ page }) => {
+    test.setTimeout(150_000);
+    await seedAuth(page, "admin");
+    // No hyphens: the from-a-person search matches the permission's key.
+    const name = `APNote${Date.now()}`;
+    await createPermission(page, name);
+    const permissionUrl = page.url();
+
+    await page.goto("/permission/people/outsider", { waitUntil: "domcontentloaded" });
+    await waitForHydrated(page);
+    await page.locator("#gauge-person-give").getByRole("button", { name: "Give access" }).click();
+    const dialog = page.getByTestId("gauge-give-person-access");
+    await expect(dialog).toBeVisible({ timeout: 30_000 });
+    // No note field until a permission is chosen.
+    await expect(page.getByTestId("gauge-give-person-note")).toHaveCount(0);
+    await dialog.getByPlaceholder("Search groups and permissions by name").fill(name);
+    await dialog.getByText(new RegExp(`^${name} \\(permission\\)`)).click();
+    const note = page.getByTestId("gauge-give-person-note");
+    await expect(note.getByText("Note for the activity log")).toBeVisible({ timeout: 30_000 });
+    const why = `covering the release rota ${Date.now()}`;
+    await note.locator("textarea").fill(why);
+    await page.getByTestId("gauge-give-person-submit").click();
+    await expect(page.getByTestId("gauge-person-notice")).toContainText(`${name} done.`, {
+      timeout: 60_000,
+    });
+
+    await page.goto(permissionUrl, { waitUntil: "domcontentloaded" });
+    await waitForHydrated(page);
+    await openTab(page, /Activity/);
+    await expect(page.getByTestId("gauge-record-activity-note").getByText(why)).toBeVisible({
+      timeout: 60_000,
+    });
+  });
+
+  test("e2e.perm.note.too_long_sad", async ({ page }) => {
+    const { fixtures } = await seedAuth(page, "admin");
+    await page.goto("/permission/people/outsider", { waitUntil: "domcontentloaded" });
+    await waitForHydrated(page);
+    await page.locator("#gauge-person-give").getByRole("button", { name: "Give access" }).click();
+    const dialog = page.getByTestId("gauge-give-person-access");
+    await dialog.getByPlaceholder("Search groups and permissions by name").fill(fixtures.permission_name);
+    await dialog.getByText(new RegExp(`^${fixtures.permission_name} \\(permission\\)`)).click();
+    const note = page.getByTestId("gauge-give-person-note");
+    await note.locator("textarea").fill("x".repeat(2001));
+    await expect(note.getByText("Keep the note to 2000 characters or fewer.")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("gauge-give-person-submit")).toBeDisabled();
   });
 });

@@ -24,9 +24,10 @@ use uf_product::primitives::{
 
 use crate::components::error_bar::{ErrorBar, MaybeErrorBar};
 use crate::pages::shared::local_resource;
+use crate::pages::shared::reviewers::reviewers_line;
 use crate::pages::shared::words::{first_name, plain_name, status_words, when_view};
 use crate::pages::step_up::spawn_with_step_up;
-use crate::server::surfaces::{get_request_reviewers, get_service_user_page, review_target};
+use crate::server::surfaces::get_service_user_page;
 use crate::server::viewer::{use_viewer_access, viewer_now};
 use crate::server::{
     decide_permission_request, deny_request, get_group_access, get_permission_request,
@@ -234,20 +235,16 @@ fn RequestView(row: PermissionRequestRowDto, refresh: RwSignal<u64>) -> impl Int
     let name = row.with_value(|r| plain_name(&r.requester_label));
     let first = first_name(&name);
 
+    // Read in the browser only, like the page's other side reads, so the server-rendered
+    // text and the first hydrated text match.
     let reviewers = local_resource(
-        move || row.with_value(|r| review_target(&r.target_kind, &r.target_id)),
-        |target| async move {
-            get_request_reviewers(vec![target])
-                .await
-                .ok()
-                .and_then(|mut lines| lines.pop())
-                .unwrap_or_default()
-        },
+        move || row.with_value(reviewers_line),
+        |line| async move { line },
     );
     let reviewers_text = Signal::derive(move || {
         reviewers
             .get()
-            .filter(|r| !r.is_empty())
+            .flatten()
             .unwrap_or_else(|| "its owners".to_string())
     });
     let members_get = local_resource(
@@ -615,7 +612,27 @@ mod tests {
             decided_at: None,
             deny_reason: None,
             on_behalf_of: for_handle.map(|h| bot(h, Some("Sol Bergström"))),
+            reviewer_labels: Vec::new(),
         }
+    }
+
+    #[test]
+    fn reviewers_come_from_the_row_happy() {
+        let mut r = row(None);
+        r.reviewer_labels = vec![
+            "Ines Okoro (abc123)".into(),
+            "Kenji Watanabe".into(),
+            "Ines Okoro".into(),
+        ];
+        assert_eq!(
+            reviewers_line(&r).as_deref(),
+            Some("Ines Okoro or Kenji Watanabe")
+        );
+    }
+
+    #[test]
+    fn no_reviewer_names_is_none_sad() {
+        assert_eq!(reviewers_line(&row(None)), None);
     }
 
     fn bot(handle: &str, owner: Option<&str>) -> PrincipalRefDto {

@@ -126,6 +126,9 @@ pub fn or_list(names: &[String]) -> String {
 
 /// Who reviews requests for each target, in words, in the order given: the owners' names when
 /// the caller may see them, otherwise "the owners of {group}".
+///
+/// For the Request access dialog, before a request exists. Request rows carry Gauge's own
+/// reviewer names (`reviewer_labels`); pages with a row use those instead.
 #[uf_product_macros::server]
 pub async fn get_request_reviewers(
     /// Targets from [`review_target`].

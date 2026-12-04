@@ -46,7 +46,9 @@ Permission detail: `load_happy`, `allow_empty`, `save_happy`, `save_no_admin`, `
 `picker_no_admin`, `request_btn_visible`, `request_btn_hidden`, `request_submit_happy`
 (PENDING in My Requests), `request_empty_reason`, `not_found`, `delete_happy`,
 `history_entries` (timeline + description stamp), `history_relation_grant` (Added +
-relation row after grant), `history_acl_deny` (outsider → Not authorized MessageBar)
+relation row after grant), `history_acl_deny` (outsider → Not authorized MessageBar);
+`e2e.perm.note.person_dialog_note_in_activity` / `too_long_sad` (Note for the activity log
+in the from-a-person Give access dialog)
 
 Groups: index load/search/open/create CTA; create `happy` / `no_admin` / `empty_name` /
 `dup_name`; detail `load_happy`, `save_happy`, `save_no_admin`, `add_member_user`,
@@ -60,7 +62,7 @@ Groups: index load/search/open/create CTA; create `happy` / `no_admin` / `empty_
 Requests: dual inbox + target kind rows; `deny_permission` / `deny_group` (DENIED + no
 grant/membership); `approve_permission` / `approve_group`; `terminal_denied` /
 `terminal_approved`; `no_actions_requestor`, `no_actions_outsider`, `unauthorized_viewer`,
-`not_found`
+`not_found`; `admin_all_requests` / `all_requests_admin_only_sad` (All requests tab)
 
 Search (K12): `e2e.search.principals_initial`, `principals_query_user`,
 `principals_query_group`, `principals_no_admin`

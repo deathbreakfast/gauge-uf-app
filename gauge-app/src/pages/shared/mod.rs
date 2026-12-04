@@ -19,7 +19,7 @@ pub mod record_activity;
 /// [`remove_confirm::RemoveConfirmDialog`] — what someone loses and keeps, before the code dialog.
 pub mod remove_confirm;
 
-/// [`reviewers::reviewers_for`] — who reviews each request in a list.
+/// [`reviewers::reviewers_line`] — who reviews a request, from its row.
 pub mod reviewers;
 
 /// [`words`] — access paths, kinds and times in words.

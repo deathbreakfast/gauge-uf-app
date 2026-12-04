@@ -336,6 +336,11 @@ fn PermissionLoaded(
                     <Fact label="Domain">
                         <Link href=domain_href.clone()>{domain_name.clone()}</Link>
                     </Fact>
+                    <div data-testid="gauge-perm-created">
+                        <Fact label="Created">
+                            {date_view(row.with_value(|r| r.created_at.to_rfc3339()))}
+                        </Fact>
+                    </div>
                     <Show when=move || can_edit.get()>
                         <Fact label="Who has it">
                             <HolderCount permission_id=row.with_value(|r| r.id.clone()) />

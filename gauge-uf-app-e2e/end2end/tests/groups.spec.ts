@@ -128,6 +128,10 @@ test.describe("e2e.group.detail", () => {
     const members = page.getByTestId("gauge-group-members");
     await expect(members.getByText(PEOPLE.requestor).first()).toBeVisible({ timeout: 60_000 });
     await expect(members.getByText("On-call SRE").first()).toBeVisible();
+    // Added by comes from Gauge's member rows: admin added Rae when seeding the group.
+    const raeRow = members.getByRole("row").filter({ hasText: PEOPLE.requestor }).first();
+    await expect(raeRow).toContainText(PEOPLE.admin, { timeout: 60_000 });
+    await expect(raeRow.locator("time[datetime]")).toBeVisible();
     await expect(page.locator("#gauge-group-add-members").getByRole("button")).toBeVisible();
   });
 

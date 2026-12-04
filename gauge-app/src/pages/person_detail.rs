@@ -28,7 +28,7 @@ use crate::pages::shared::local_resource;
 use crate::pages::shared::remove_confirm::{
     remove_action, RemoveConfirmDialog, RemoveFrom, RemoveTarget,
 };
-use crate::pages::shared::reviewers::{reviewers_for, reviewers_of};
+use crate::pages::shared::reviewers::reviewers_line;
 use crate::pages::shared::words::{
     date_view, first_name, path_text, plain_name, status_words, when_view,
 };
@@ -210,7 +210,6 @@ fn PersonView(page: PersonPage, refresh: RwSignal<u32>, is_admin: Signal<bool>) 
     });
 
     let open_requests = StoredValue::new(access.open_requests.clone());
-    let reviewers = reviewers_for(Signal::derive(move || open_requests.get_value()));
 
     view! {
         <Flex vertical=true gap=FlexGap::Large>
@@ -402,7 +401,7 @@ fn PersonView(page: PersonPage, refresh: RwSignal<u32>, is_admin: Signal<bool>) 
                                                                         <TableCell>{when_view(row.created_at.clone())}</TableCell>
                                                                         <TableCell>
                                                                             <Badge appearance=BadgeAppearance::Tint color=BadgeColor::Warning size=BadgeSize::Small>
-                                                                                {move || status_words(&status_row.status, reviewers_of(reviewers, &status_row).as_deref())}
+                                                                                {status_words(&status_row.status, reviewers_line(&status_row).as_deref())}
                                                                             </Badge>
                                                                         </TableCell>
                                                                     </TableRow>

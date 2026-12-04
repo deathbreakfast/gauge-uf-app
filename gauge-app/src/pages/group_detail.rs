@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gauge::types::{
-    ActivityRow, PermissionGroupDetailDto, PermissionRequestTargetKind, PrincipalKind,
+    GroupMemberRow, PermissionGroupDetailDto, PermissionRequestTargetKind, PrincipalKind,
     PrincipalRefDto, RecordKind, RecordRef,
 };
 use lepton_shell::people::{PersonPicker, PickedPrincipal};
@@ -50,7 +50,7 @@ use crate::resource_access::ManagedGroupDto;
 use crate::server::viewer::{use_viewer_access, viewer_now};
 use crate::server::{
     add_group_group, add_group_owner_user, add_group_service_user, add_group_user, delete_group,
-    get_group, get_group_access, get_group_managed, get_record_activity, remove_group_group,
+    get_group, get_group_access, get_group_managed, get_group_members, remove_group_group,
     remove_group_owner_user, remove_group_service_user, remove_group_user, update_group,
     UpdateGroupInput, SUPER_USER_GROUP_ID,
 };
@@ -77,22 +77,22 @@ pub fn owner_caption(owners: &[String]) -> String {
     )
 }
 
-/// When and by whom each member was added, from the group's activity rows, keyed by label.
+/// The members table's key for a member: `{kind:?}:{id}`, as its row ids use.
+fn member_key(principal: &PrincipalRefDto) -> String {
+    format!("{:?}:{}", principal.kind, principal.id)
+}
+
+/// When (RFC 3339) and by whom each member was added, keyed by [`member_key`]. A member Gauge
+/// has no add for is left out.
 #[must_use]
-pub fn added_by_label(rows: &[ActivityRow]) -> HashMap<String, (String, String)> {
-    let mut out = HashMap::new();
-    // Rows come newest first; keep the newest add for each label.
-    for row in rows {
-        if let Some(who) = row
-            .summary
-            .strip_prefix("Added ")
-            .and_then(|r| r.strip_suffix(" to the group"))
-        {
-            out.entry(who.to_string())
-                .or_insert_with(|| (row.at.to_rfc3339(), row.actor_label.clone()));
-        }
-    }
-    out
+pub fn added_by_member(rows: &[GroupMemberRow]) -> HashMap<String, (String, String)> {
+    rows.iter()
+        .filter_map(|row| {
+            let at = row.added_at?.to_rfc3339();
+            let by = row.added_by_label.clone().unwrap_or_default();
+            Some((member_key(&row.principal), (at, by)))
+        })
+        .collect()
 }
 
 /// Remove one member by kind; `totp_code` is only read for user and service-user members.
@@ -554,28 +554,22 @@ fn MembersTab(
     let row = StoredValue::new(row);
     let remove_open = RwSignal::new(false);
     let remove_target = RwSignal::new(None::<RemoveTarget>);
-    let activity = crate::pages::shared::local_resource(
+    // Who added each member. Only owners and Gauge admins may read it; anyone else sees "—".
+    let member_rows = crate::pages::shared::local_resource(
         move || row.with_value(|r| r.id.clone()),
-        move |id| {
-            let name = row.with_value(|r| r.name.clone());
-            get_record_activity(RecordRef {
-                kind: RecordKind::Group,
-                id,
-                label: name,
-            })
-        },
+        get_group_members,
     );
     let added = Signal::derive(move || {
-        activity
+        member_rows
             .get()
             .and_then(Result::ok)
-            .map(|rows| added_by_label(&rows))
+            .map(|rows| added_by_member(&rows))
             .unwrap_or_default()
     });
     let members_by_key = StoredValue::new(row.with_value(|r| {
         r.members
             .iter()
-            .map(|m| (format!("{:?}:{}", m.kind, m.id), m.clone()))
+            .map(|m| (member_key(m), m.clone()))
             .collect::<HashMap<_, _>>()
     }));
     let on_remove = Callback::new(move |()| {
@@ -630,11 +624,11 @@ fn MembersTab(
                     let mut cells = HashMap::new();
                     cells.insert("member".into(), m.label.clone());
                     cells.insert("kind".into(), kind_word(&m.kind, m.owner_label.as_deref()));
-                    let (at, by) = added_map.get(&m.label).cloned().unwrap_or_default();
+                    let (at, by) = added_map.get(&member_key(m)).cloned().unwrap_or_default();
                     cells.insert("added".into(), at);
                     cells.insert("added_by".into(), if by.is_empty() { "—".to_string() } else { by });
                     cells.insert("actions".into(), String::new());
-                    DataTableRowModel::from_text_cells(format!("{:?}:{}", m.kind, m.id), cells)
+                    DataTableRowModel::from_text_cells(member_key(m), cells)
                 }).collect::<Vec<_>>());
                 let gid = row.with_value(|r| r.id.clone());
                 let gname = row.with_value(|r| r.name.clone());
@@ -1147,19 +1141,17 @@ fn DeleteGroupDialog(open: RwSignal<bool>, row: PermissionGroupDetailDto) -> imp
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gauge::types::ActivityKind;
 
-    fn activity(summary: &str, actor: &str, at: i64) -> ActivityRow {
-        ActivityRow {
-            at: chrono::DateTime::from_timestamp(at, 0).unwrap_or_default(),
-            actor_label: actor.into(),
-            summary: summary.into(),
-            record: RecordRef {
-                kind: RecordKind::Group,
-                id: "g".into(),
-                label: "G".into(),
+    fn member(kind: PrincipalKind, id: &str, by: Option<&str>, at: Option<i64>) -> GroupMemberRow {
+        GroupMemberRow {
+            principal: PrincipalRefDto {
+                kind,
+                id: id.into(),
+                label: id.to_uppercase(),
+                owner_label: None,
             },
-            kind: ActivityKind::Membership,
+            added_by_label: by.map(Into::into),
+            added_at: at.and_then(|at| chrono::DateTime::from_timestamp(at, 0)),
         }
     }
 
@@ -1173,14 +1165,26 @@ mod tests {
     }
 
     #[test]
-    fn newest_add_wins_and_removals_ignored_sad() {
+    fn added_by_is_keyed_by_kind_and_id_happy() {
         let rows = vec![
-            activity("Added Ravi Menon to the group", "Sol", 1_793_000_000),
-            activity("Removed Ravi Menon from the group", "Sol", 1_792_900_000),
-            activity("Added Ravi Menon to the group", "Ines", 1_790_000_000),
+            member(
+                PrincipalKind::User,
+                "ravi",
+                Some("Sol Bergström"),
+                Some(1_793_000_000),
+            ),
+            member(PrincipalKind::Group, "ravi", None, Some(1_792_000_000)),
         ];
-        let map = added_by_label(&rows);
-        assert_eq!(map.len(), 1);
-        assert_eq!(map["Ravi Menon"].1, "Sol");
+        let map = added_by_member(&rows);
+        assert_eq!(map.len(), 2);
+        assert_eq!(map["User:ravi"].1, "Sol Bergström");
+        // System adds have a time but nobody to name.
+        assert_eq!(map["Group:ravi"].1, "");
+    }
+
+    #[test]
+    fn member_without_an_add_is_left_out_sad() {
+        let rows = vec![member(PrincipalKind::User, "kenji", None, None)];
+        assert!(added_by_member(&rows).is_empty());
     }
 }

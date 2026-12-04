@@ -21,7 +21,7 @@ use uf_product::primitives::{
 
 use crate::components::error_bar::ErrorBar;
 use crate::pages::shared::local_resource;
-use crate::pages::shared::reviewers::{reviewers_for, reviewers_of};
+use crate::pages::shared::reviewers::reviewers_line;
 use crate::pages::shared::words::{asks_for, plain_name, status_words, when_view};
 use crate::server::surfaces::{get_activity_window, get_overview_stats};
 use crate::server::viewer::{use_viewer_access, viewer_now};
@@ -330,7 +330,6 @@ fn YourAccess(refresh: RwSignal<u32>, failed: RwSignal<Option<String>>) -> impl 
         },
     );
     let open_rows = Signal::derive(move || requests.get().and_then(Result::ok).unwrap_or_default());
-    let reviewers = reviewers_for(open_rows);
     Effect::new(move |_| {
         if let Some(Err(e)) = mine.get() {
             failed.set(Some(e.to_string()));
@@ -389,14 +388,13 @@ fn YourAccess(refresh: RwSignal<u32>, failed: RwSignal<Option<String>>) -> impl 
                                                 gauge::types::PermissionRequestTargetKind::Group => format!("You asked to join {}", row.target_label),
                                                 gauge::types::PermissionRequestTargetKind::Permission => format!("You asked for {}", row.target_label),
                                             };
-                                            let row_for_status = row.clone();
                                             view! {
                                                 <Divider />
                                                 <Flex justify=FlexJustify::SpaceBetween align=FlexAlign::Center gap=FlexGap::Medium wrap=FlexWrap::Wrap>
                                                     <Flex vertical=true gap=FlexGap::Size(0)>
                                                         <Body1Strong>{title}</Body1Strong>
                                                         <Caption1>
-                                                            {move || status_words(&row_for_status.status, reviewers_of(reviewers, &row_for_status).as_deref())}
+                                                            {status_words(&row.status, reviewers_line(&row).as_deref())}
                                                             ". Asked " {when_view(row.created_at.clone())} "."
                                                         </Caption1>
                                                     </Flex>

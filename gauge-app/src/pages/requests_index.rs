@@ -1,8 +1,8 @@
-//! Access requests: Waiting for you and Your requests, each a table with who asked, what
-//! for, the start of their reason, when, and the status in words.
+//! Access requests: Waiting for you, Your requests and, for Gauge admins, All requests, each a
+//! table with who asked, what for, the start of their reason, when, and the status in words.
 //!
 //! Search, status and for filters live in the URL and narrow the loaded rows; switching tabs
-//! never refetches.
+//! never refetches. All requests loads a page at a time with Load more.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,17 +19,21 @@ use uf_product::components::{
     TextTag, Title2,
 };
 use uf_product::primitives::{
-    use_breakpoint_down, Badge, BadgeAppearance, BadgeColor, BadgeSize, Breakpoint, DataRecord,
-    DataTable, DataTableColumnDef, DataTableEvents, DataTableFeatures, DataTableNoResultsView,
-    DataTableRowModel, DataTableSource, Field, Flex, FlexAlign, FlexGap, FlexWrap, Input,
-    InputAppearance, ListViewConfig, PagingMode, Select, SkeletonItem, Tab, TabList,
+    use_breakpoint_down, Badge, BadgeAppearance, BadgeColor, BadgeSize, Breakpoint, Button,
+    ButtonAppearance, DataRecord, DataTable, DataTableColumnDef, DataTableEvents,
+    DataTableFeatures, DataTableNoResultsView, DataTableRowModel, DataTableSource, Field, Flex,
+    FlexAlign, FlexGap, FlexWrap, Input, InputAppearance, ListViewConfig, PagingMode, Select,
+    SkeletonItem, Tab, TabList,
 };
 
-use crate::components::error_bar::ErrorBar;
+use crate::components::error_bar::{ErrorBar, MaybeErrorBar};
 use crate::pages::shared::query_state::use_query_signal;
-use crate::pages::shared::reviewers::{reviewers_for, reviewers_of};
+use crate::pages::shared::reviewers::reviewers_line;
 use crate::pages::shared::words::{for_line, plain_name, reason_start, status_words, when_view};
-use crate::server::{list_my_permission_requests, list_review_permission_requests};
+use crate::server::viewer::{use_viewer_access, viewer_now};
+use crate::server::{
+    list_all_requests, list_my_permission_requests, list_review_permission_requests,
+};
 
 const fn request_target_label(kind: &PermissionRequestTargetKind) -> &'static str {
     match kind {
@@ -97,6 +101,8 @@ pub fn who_secondary(row: &PermissionRequestRowDto) -> String {
 const WAITING_TAB: &str = "waiting";
 /// Tab value for the viewer's own requests.
 const MINE_TAB: &str = "mine";
+/// Tab value for every request in Gauge (Gauge admins).
+const ALL_TAB: &str = "all";
 
 fn table_rows(
     rows: &[PermissionRequestRowDto],
@@ -140,7 +146,6 @@ fn RequestTable(
             .map(|r| (r.id.clone(), r.clone()))
             .collect::<HashMap<_, _>>(),
     );
-    let reviewers = reviewers_for(Signal::derive(move || all.get_value()));
     let items = RwSignal::new(Vec::new());
     Effect::new(move |_| {
         let f = filters.get();
@@ -189,7 +194,7 @@ fn RequestTable(
                             {move || if waiting_tab && row.status == PermissionRequestStatusDto::Pending {
                                 "Waiting".to_string()
                             } else {
-                                status_words(&row.status, reviewers_of(reviewers, &row).as_deref())
+                                status_words(&row.status, reviewers_line(&row).as_deref())
                             }}
                         </Badge>
                     </span>
@@ -220,17 +225,18 @@ fn RequestTable(
     .into_any()
 }
 
-/// Access requests: Waiting for you (requests the viewer can answer) and Your requests.
+/// Access requests: Waiting for you (requests the viewer can answer), Your requests and, for
+/// Gauge admins, All requests.
 #[component]
 pub fn RequestsIndexPage() -> impl IntoView {
     let search = use_query_signal("q", None);
     let status = use_query_signal("status", None);
     let for_kind = use_query_signal("for", None);
     let tab = use_query_signal("tab", None);
-    let selected_tab = RwSignal::new(if tab.get_untracked() == MINE_TAB {
-        MINE_TAB.to_string()
-    } else {
-        WAITING_TAB.to_string()
+    let selected_tab = RwSignal::new(match tab.get_untracked().as_str() {
+        MINE_TAB => MINE_TAB.to_string(),
+        ALL_TAB => ALL_TAB.to_string(),
+        _ => WAITING_TAB.to_string(),
     });
     Effect::new(move |_| {
         let t = selected_tab.get();
@@ -245,6 +251,47 @@ pub fn RequestsIndexPage() -> impl IntoView {
     let my_requests = Resource::new(move || refresh.get(), |_| list_my_permission_requests());
     let review_requests =
         Resource::new(move || refresh.get(), |_| list_review_permission_requests());
+    let viewer = use_viewer_access();
+    let is_admin = Signal::derive(move || viewer_now(viewer).gauge_admin);
+    // Every request, for Gauge admins only; loads once the viewer is known to be one.
+    let all_requests = crate::pages::shared::local_resource(
+        move || (refresh.get(), is_admin.get()),
+        |(_, admin)| async move {
+            if admin {
+                list_all_requests(None).await
+            } else {
+                Ok(gauge::types::Page {
+                    items: Vec::new(),
+                    next_cursor: None,
+                })
+            }
+        },
+    );
+    let more_all = RwSignal::new(Vec::<PermissionRequestRowDto>::new());
+    let next_all = RwSignal::new(None::<String>);
+    let loading_more = RwSignal::new(false);
+    let more_error = RwSignal::new(None::<String>);
+    Effect::new(move |_| {
+        if let Some(Ok(page)) = all_requests.get() {
+            more_all.set(Vec::new());
+            next_all.set(page.next_cursor);
+        }
+    });
+    let load_more = move |_| {
+        let cursor = next_all.get_untracked();
+        loading_more.set(true);
+        leptos::task::spawn_local_scoped(async move {
+            match list_all_requests(cursor).await {
+                Ok(page) => {
+                    more_all.update(|rows| rows.extend(page.items));
+                    next_all.set(page.next_cursor);
+                    more_error.set(None);
+                }
+                Err(e) => more_error.set(Some(e.to_string())),
+            }
+            loading_more.set(false);
+        });
+    };
     let waiting_count = move || {
         review_requests.get().and_then(Result::ok).map(|rows| {
             rows.iter()
@@ -279,6 +326,9 @@ pub fn RequestsIndexPage() -> impl IntoView {
                             }}
                         </Tab>
                         <Tab value=MINE_TAB>"Your requests"</Tab>
+                        <Show when=move || is_admin.get()>
+                            <Tab value=ALL_TAB>"All requests"</Tab>
+                        </Show>
                     </TabList>
                 </div>
                 <div id="gauge-requests-filters">
@@ -350,6 +400,44 @@ pub fn RequestsIndexPage() -> impl IntoView {
                         </Transition>
                     </div>
                 </Show>
+                <Show when=move || selected_tab.get() == ALL_TAB && is_admin.get()>
+                    <div id="gauge-requests-all">
+                        <Flex vertical=true gap=FlexGap::Small>
+                            <Transition fallback=skeleton>
+                                {move || all_requests.get().map(|result| match result {
+                                    Ok(page) => {
+                                        let mut rows = page.items;
+                                        rows.extend(more_all.get());
+                                        view! {
+                                            <RequestTable
+                                                rows=rows
+                                                filters=filters
+                                                waiting_tab=false
+                                                empty_message="No one has asked for anything yet"
+                                                empty_description="Requests to join groups and for permissions show here once people send them."
+                                            />
+                                        }.into_any()
+                                    }
+                                    Err(err) => view! {
+                                        <ErrorBar error=err.to_string() what="requests" on_retry=Callback::new(move |()| refresh.update(|n| *n += 1)) />
+                                    }.into_any(),
+                                })}
+                            </Transition>
+                            <Show when=move || next_all.get().is_some()>
+                                <div data-testid="gauge-requests-all-more">
+                                    <Button
+                                        appearance=ButtonAppearance::Secondary
+                                        disabled=Signal::derive(move || loading_more.get())
+                                        on_click=Callback::new(load_more)
+                                    >
+                                        "Load more"
+                                    </Button>
+                                </div>
+                            </Show>
+                            <MaybeErrorBar error=more_error what="more requests" />
+                        </Flex>
+                    </div>
+                </Show>
             </Flex>
         </ContentContainer>
         </div>
@@ -389,6 +477,7 @@ mod tests {
                 label: handle.into(),
                 owner_label: None,
             }),
+            reviewer_labels: Vec::new(),
         }
     }
 

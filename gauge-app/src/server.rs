@@ -25,8 +25,6 @@ use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use uf_search_core::{SearchSourceItem, SearchSourceKey};
 
-#[cfg(feature = "ssr")]
-mod activity;
 /// [`surfaces`] — reads behind the Overview, People, Domains, request and service user pages.
 pub mod surfaces;
 /// [`viewer::get_viewer_access`] — what the signed-in person may do, read once per page.
@@ -416,19 +414,32 @@ pub async fn delete_group(
     Ok(())
 }
 
-/// Grant a permission directly to a user.
+/// Longest note a grant takes (mirrors `gauge::service::MAX_GRANT_NOTE_CHARS` on SSR).
+pub const MAX_GRANT_NOTE_CHARS: usize = 2000;
+
+#[cfg(feature = "ssr")]
+const _: () = assert!(MAX_GRANT_NOTE_CHARS == gauge::service::MAX_GRANT_NOTE_CHARS);
+
+/// Grant a permission directly to a user, with an optional note for the activity log.
 #[uf_product_macros::server(step_up)]
 pub async fn add_permission_user(
     /// Unique identifier of the permission to grant.
     permission_id: String,
     /// Unique identifier of the user to grant the permission to.
     user_id: String,
+    /// Why, kept with the change in the activity log. Blank means no note.
+    note: Option<String>,
 ) -> Result<(), ServerFnError> {
     let ctx = higgs::Higgs::from_request().await?;
     require_session(&ctx)?;
-    gauge::service::grant_permission_to_user(&permission_id, &user_id, &valence_from_ctx(&ctx)?)
-        .await
-        .map_err(|e| map_service_err("add permission user", e))?;
+    gauge::service::grant_permission_to_user_with_note(
+        &permission_id,
+        &user_id,
+        note.as_deref(),
+        &valence_from_ctx(&ctx)?,
+    )
+    .await
+    .map_err(|e| map_service_err("add permission user", e))?;
     Ok(())
 }
 
@@ -915,6 +926,22 @@ pub async fn list_review_permission_requests() -> Result<Vec<PermissionRequestRo
     Ok(rows)
 }
 
+/// One page of every access request in Gauge, newest first, any status. Gauge admins only.
+#[uf_product_macros::server]
+pub async fn list_all_requests(
+    /// The previous page's `next_cursor`.
+    cursor: Option<String>,
+) -> Result<gauge::types::Page<PermissionRequestRowDto>, ServerFnError> {
+    let ctx = higgs::Higgs::from_request().await?;
+    require_session(&ctx)?;
+    let v = valence_from_ctx(&ctx)?;
+    let mut page = gauge::service::list_all_permission_requests(cursor.as_deref(), &v)
+        .await
+        .map_err(|e| map_service_err("list every access request", e))?;
+    relabel_resource_requests(&v, &mut page.items).await;
+    Ok(page)
+}
+
 /// Get one permission request by id.
 #[uf_product_macros::server]
 pub async fn get_permission_request(
@@ -1311,6 +1338,20 @@ pub async fn get_effective_holders(
         .map_err(|e| map_service_err("list who has this permission", e))
 }
 
+/// A group's members, each with who added them and when. The group's owners and Gauge admins
+/// may read it.
+#[uf_product_macros::server]
+pub async fn get_group_members(
+    /// Group id.
+    group_id: String,
+) -> Result<Vec<gauge::types::GroupMemberRow>, ServerFnError> {
+    let ctx = higgs::Higgs::from_request().await?;
+    require_session(&ctx)?;
+    gauge::service::list_group_members(&group_id, &valence_from_ctx(&ctx)?)
+        .await
+        .map_err(|e| map_service_err("list the group's members", e))
+}
+
 /// What every member of a group gets from it. The group's owners and Gauge admins may read it.
 #[uf_product_macros::server]
 pub async fn get_group_access(
@@ -1381,32 +1422,39 @@ pub async fn get_activity(
         .map_err(|e| map_service_err("load activity", e))
 }
 
-/// The changes to one permission, group or domain, newest first, for its Activity tab.
+/// The newest changes to one permission or group, for its Activity tab.
 ///
-/// Gauge admins read Gauge's change log filtered to the record. The record's owners read its
-/// history rows, named here by person and group.
+/// Gauge lets the record's owners and Gauge admins read it. The tab shows the first page; its
+/// "All activity" link opens the Activity page filtered to the record. A domain's changes are
+/// in Gauge's change log, which only Gauge admins read.
 #[uf_product_macros::server]
 pub async fn get_record_activity(
     /// The record.
     record: gauge::types::RecordRef,
 ) -> Result<Vec<gauge::types::ActivityRow>, ServerFnError> {
+    use gauge::types::RecordKind;
+
     let ctx = higgs::Higgs::from_request().await?;
     require_session(&ctx)?;
     let v = valence_from_ctx(&ctx)?;
-    let admin = gauge::service::actor_is_gauge_admin(&v)
-        .await
-        .map_err(|e| map_service_err("load activity", e))?;
-    if admin {
-        let filter = gauge::types::ActivityFilter {
-            record: Some(record),
-            ..Default::default()
-        };
-        return gauge::service::list_activity(filter, None, &v)
-            .await
-            .map(|page| page.items)
-            .map_err(|e| map_service_err("load activity", e));
+    match record.kind {
+        RecordKind::Permission | RecordKind::Group => {
+            gauge::service::list_record_activity(&record, None, &v)
+                .await
+                .map(|page| page.items)
+                .map_err(|e| map_service_err("load activity", e))
+        }
+        RecordKind::Domain | RecordKind::Request => {
+            let filter = gauge::types::ActivityFilter {
+                record: Some(record),
+                ..Default::default()
+            };
+            gauge::service::list_activity(filter, None, &v)
+                .await
+                .map(|page| page.items)
+                .map_err(|e| map_service_err("load activity", e))
+        }
     }
-    crate::server::activity::owner_record_activity(record, &v).await
 }
 
 /// Turn down an access request, with a reason the requester sees.
@@ -1508,18 +1556,18 @@ pub async fn list_permission_rows() -> Result<Vec<PermissionListRow>, ServerFnEr
     let admin = gauge::service::actor_is_gauge_admin(&v)
         .await
         .map_err(|e| map_service_err("list permissions", e))?;
-    // One holder lookup per permission, run together. A batched gauge count would replace this.
+    // One batched count per page of ids; Gauge leaves out ids the caller can't list.
     let counts: Vec<Option<usize>> = if admin {
-        futures::future::join_all(permissions.iter().map(|p| {
-            let v = &v;
-            async move {
-                gauge::service::list_effective_holders(&p.id, v)
+        let ids: Vec<String> = permissions.iter().map(|p| p.id.clone()).collect();
+        let mut by_id = std::collections::HashMap::new();
+        for chunk in ids.chunks(gauge::service::MAX_HOLDER_COUNT_IDS) {
+            by_id.extend(
+                gauge::service::count_effective_holders(chunk, &v)
                     .await
-                    .ok()
-                    .map(|h| h.len())
-            }
-        }))
-        .await
+                    .map_err(|e| map_service_err("count who has each permission", e))?,
+            );
+        }
+        ids.iter().map(|id| by_id.get(id).copied()).collect()
     } else {
         vec![None; permissions.len()]
     };

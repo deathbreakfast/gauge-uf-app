@@ -387,6 +387,9 @@ impl ResourceAccessBackend for GaugeResourceAccessBackend {
                 .collect(),
             viewer_role: role_from_grants(kind, &held),
             can_maintain: held.contains(&ResourceAction::Maintain),
+            // Gauge doesn't look up the reader's open request here yet, so the denied views
+            // offer Request access again after a reload.
+            pending_request: None,
         })
     }
 

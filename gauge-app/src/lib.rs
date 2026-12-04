@@ -22,16 +22,16 @@
 //! - **Activity tab** — Permission, group and domain pages list each change by name
 //!   (When, Who, What changed) in an Activity tab
 //!   ([`pages::shared::record_activity::RecordActivity`]), loaded through
-//!   [`server::get_record_activity`]: Gauge's change log for Gauge admins, the record's
-//!   history rows for its owners.
+//!   [`server::get_record_activity`], which Gauge serves to the record's owners and Gauge
+//!   admins.
 //!   [Get started](#activity-on-detail-pages)
 //!
 //! - **Help spotlight tours** — Route-scoped Help steps under [`mod@help_steps`]
 //!   (Overview, people, permissions, create flows, detail pages, groups, domains,
 //!   requests, activity). Hosts enable
 //!   `offering-help` (or `full`) so `HelpTourPlayer` mounts; call
-//!   [`ensure_help_steps_linked`] so inventory links. Bare `/permission` matches
-//!   inventory `/permission/permissions`.
+//!   [`ensure_help_steps_linked`] so inventory links. Bare `/permission` plays the
+//!   Overview tour only.
 //!   [Get started](#help-spotlight-tours)
 //!
 //! - **Resource bundles and team groups** — A resource-scoped domain's page names its
@@ -103,7 +103,7 @@
 //! spawn_with_step_up(error, finish_ok, move || {
 //!     let permission_id = permission_id.clone();
 //!     let user_id = user_id.clone();
-//!     async move { add_permission_user(permission_id, user_id).await }
+//!     async move { add_permission_user(permission_id, user_id, None).await }
 //! });
 //! // server: #[uf_product_macros::server(permission = "GaugeAdmin", step_up)]
 //! ```

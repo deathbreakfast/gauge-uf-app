@@ -46,6 +46,29 @@ test.describe("e2e.req.index", () => {
     await expect(waiting.getByTestId("gauge-request-status").first()).toHaveText("Waiting");
   });
 
+  test("e2e.req.index.admin_all_requests", async ({ page }) => {
+    const { fixtures } = await seedAuth(page, "admin", true);
+    await page.goto("/permission/requests", { waitUntil: "domcontentloaded" });
+    await waitForHydrated(page);
+    await page.locator("#gauge-requests-tabs").getByRole("tab", { name: "All requests" }).click();
+    await expect(page).toHaveURL(/tab=all/);
+    const all = page.locator("#gauge-requests-all");
+    await expect(
+      all.locator(`a[href="/permission/requests/${fixtures.pending_perm_request_id}"]`),
+    ).toBeVisible({ timeout: 60_000 });
+    // Not the reviewer's tab, so the status names who reviews it, from the request row.
+    await expect(all.getByTestId("gauge-request-status").first()).toHaveText(/^Waiting for \S/);
+  });
+
+  test("e2e.req.index.all_requests_admin_only_sad", async ({ page }) => {
+    await seedAuth(page, "requestor", true);
+    await page.goto("/permission/requests", { waitUntil: "domcontentloaded" });
+    await waitForHydrated(page);
+    const tabs = page.locator("#gauge-requests-tabs");
+    await expect(tabs.getByRole("tab", { name: "Your requests" })).toBeVisible({ timeout: 60_000 });
+    await expect(tabs.getByRole("tab", { name: "All requests" })).toHaveCount(0);
+  });
+
   test("e2e.req.index.review_list_group", async ({ page }) => {
     const { fixtures } = await seedAuth(page, "admin", true);
     await page.goto("/permission/requests", { waitUntil: "domcontentloaded" });
