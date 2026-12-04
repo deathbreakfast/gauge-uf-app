@@ -27,8 +27,9 @@ use crate::pages::principal_pick::{
 use crate::pages::shared::words::first_name;
 use crate::pages::step_up::{spawn_with_fresh_totp_to, spawn_with_step_up_to};
 use crate::server::{
-    add_group_service_user, add_group_user, add_permission_group, add_permission_user,
-    list_permissions, search_group_options, MAX_GRANT_NOTE_CHARS, SUPER_USER_GROUP_ID,
+    add_group_service_user, add_group_user, add_permission_group, add_permission_service_user,
+    add_permission_user, list_permissions, search_group_options, MAX_GRANT_NOTE_CHARS,
+    SUPER_USER_GROUP_ID,
 };
 
 /// The permission access is given to.
@@ -58,6 +59,8 @@ pub enum GiveAction {
     ServiceUserToGroup { service_user: String, group: String },
     /// Put a user on the allow list.
     UserToAllowList { user: String },
+    /// Put a service user on the allow list (Add to allow list only).
+    ServiceUserToAllowList { service_user: String },
     /// Put a group on the allow list.
     GroupToAllowList { group: String },
 }
@@ -129,11 +132,32 @@ fn run_give(
                 add_permission_user(permission_id.clone(), user.clone(), note.clone())
             });
         }
+        GiveAction::ServiceUserToAllowList { service_user } => {
+            spawn_with_step_up_to(confirm, error, done, move || {
+                add_permission_service_user(permission_id.clone(), service_user.clone())
+            });
+        }
         GiveAction::GroupToAllowList { group } => {
             spawn_with_step_up_to(confirm, error, done, move || {
                 add_permission_group(permission_id.clone(), group.clone())
             });
         }
+    }
+}
+
+/// The action for `target` in the Give access dialog. With `allow_list` (Add to allow list) a
+/// service user goes straight on the allow list; otherwise as [`give_action`].
+#[must_use]
+pub fn dialog_action(
+    target: &PickTarget,
+    choice: Option<&str>,
+    allow_list: bool,
+) -> Option<GiveAction> {
+    match target {
+        PickTarget::ServiceUser(id) if allow_list => Some(GiveAction::ServiceUserToAllowList {
+            service_user: id.clone(),
+        }),
+        _ => give_action(target, choice),
     }
 }
 
@@ -145,8 +169,12 @@ pub fn GiveAccessDialog(
     /// The permission, its allow list and the groups to suggest.
     #[prop(into)]
     permission: Signal<GivePermission>,
-    /// Offer service users, who can only join a suggested group, never the allow list.
+    /// Offer service users. From Give access they only join a suggested group; with
+    /// `allow_list` they go on the allow list.
     service_users: bool,
+    /// Add to allow list: every pick, service users included, goes on the allow list.
+    #[prop(optional)]
+    allow_list: bool,
     /// Runs after a change lands, with a sentence for the success bar.
     on_done: Callback<String>,
 ) -> impl IntoView {
@@ -184,7 +212,8 @@ pub fn GiveAccessDialog(
         ) && permission.with(|p| !p.suggest_groups.is_empty())
     };
     let service_user_without_group = move || {
-        matches!(pick.get(), Some((PickTarget::ServiceUser(_), _)))
+        !allow_list
+            && matches!(pick.get(), Some((PickTarget::ServiceUser(_), _)))
             && permission.with(|p| p.suggest_groups.is_empty())
     };
     let button_label = move || {
@@ -207,7 +236,7 @@ pub fn GiveAccessDialog(
         let Some((target, label)) = pick.get() else {
             return;
         };
-        let Some(action) = give_action(&target, choice.get().as_deref()) else {
+        let Some(action) = dialog_action(&target, choice.get().as_deref(), allow_list) else {
             return;
         };
         let p = permission.get();
@@ -221,7 +250,9 @@ pub fn GiveAccessDialog(
                     .map_or_else(|| "the group".to_string(), |g| g.1.clone());
                 format!("Add {label} to {name}")
             }
-            GiveAction::UserToAllowList { .. } | GiveAction::GroupToAllowList { .. } => {
+            GiveAction::UserToAllowList { .. }
+            | GiveAction::ServiceUserToAllowList { .. }
+            | GiveAction::GroupToAllowList { .. } => {
                 format!("Give {label} {}", p.name)
             }
         };
@@ -525,6 +556,24 @@ mod tests {
         assert_eq!(
             give_action(&PickTarget::Group("g2".into()), Some("g1")),
             Some(GiveAction::GroupToAllowList { group: "g2".into() })
+        );
+    }
+
+    #[test]
+    fn add_to_allow_list_takes_service_users_happy() {
+        let bot = PickTarget::ServiceUser("s1".into());
+        assert_eq!(
+            dialog_action(&bot, Some(DIRECT), true),
+            Some(GiveAction::ServiceUserToAllowList {
+                service_user: "s1".into()
+            })
+        );
+        // From Give access a service user still needs a group.
+        assert_eq!(dialog_action(&bot, Some(DIRECT), false), None);
+        let user = PickTarget::User("u1".into());
+        assert_eq!(
+            dialog_action(&user, Some(DIRECT), true),
+            Some(GiveAction::UserToAllowList { user: "u1".into() })
         );
     }
 

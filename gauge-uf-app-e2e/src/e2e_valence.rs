@@ -484,6 +484,39 @@ async fn seed_service_users(system: &Valence) {
         .expect("requestor leaves service user creators");
 }
 
+/// Filler groups seeded after every fixture, so Gauge holds more than 50 groups and group
+/// pickers must search the server to find one past the first page.
+const PICKER_FILLER_GROUPS: usize = 60;
+
+/// The group created after the fillers; `permission_detail.spec.ts` finds it from the allow
+/// list picker by part of its name.
+const NEWEST_PICKER_GROUP: &str = "Yarrow Night Watch";
+
+/// Create [`PICKER_FILLER_GROUPS`] groups, then [`NEWEST_PICKER_GROUP`], as System so no
+/// seeded person owns or belongs to them. Their names sort last ("Zz …"), after every group
+/// the other specs look for.
+async fn seed_picker_groups(system: &Valence) -> anyhow::Result<()> {
+    for n in 1..=PICKER_FILLER_GROUPS {
+        service::create_group(
+            PermissionGroupCreateInput {
+                name: format!("Zz picker filler {n:02}"),
+                description: "Filler so group pickers have more than 50 groups to search".into(),
+            },
+            system,
+        )
+        .await?;
+    }
+    service::create_group(
+        PermissionGroupCreateInput {
+            name: NEWEST_PICKER_GROUP.into(),
+            description: "Created after the filler groups".into(),
+        },
+        system,
+    )
+    .await?;
+    Ok(())
+}
+
 /// Handle of the paused (suspended) service user `requestor` owns.
 const REQUESTOR_PAUSED_SERVICE_USER: &str = "requestor-paused";
 
@@ -697,6 +730,9 @@ pub async fn init_e2e_valence() {
     seed_release_bots(&admin_ctx, &fixtures.domain_b_id, &fixtures.service_user_id)
         .await
         .expect("seed release bots");
+    seed_picker_groups(&system)
+        .await
+        .expect("seed picker filler groups");
 
     demote_admin_from_super_user(&system).await;
     enroll_admin_authenticator(&system).await;

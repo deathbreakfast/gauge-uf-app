@@ -3,12 +3,25 @@ import {
   expect,
   seedAuth,
   waitForHydrated,
+  ADMIN_AGENT_NAME,
+  LOOKS,
   PEOPLE,
+  clickRow,
+  expectNoA11yViolations,
   pickPrincipal,
+  pickerInput,
+  pickerRow,
+  searchPicker,
   stepUpDialog,
   totpCode,
+  useLook,
 } from "./fixtures";
 import type { Page } from "@playwright/test";
+
+const ALLOW_PICKER = "gauge-give-access-picker";
+
+/** Seeded after 60 filler groups, so it sits past any first page of groups (see e2e_valence.rs). */
+const NEWEST_PICKER_GROUP = "Yarrow Night Watch";
 
 async function openPermission(page: Page, id: string) {
   await page.goto(`/permission/permissions/${encodeURIComponent(id)}`, {
@@ -218,6 +231,13 @@ async function createPermission(page: Page, name: string) {
   await waitForHydrated(page);
 }
 
+/** Open the Allow list tab and its Add to allow list dialog. */
+async function openAllowDialog(page: Page) {
+  await openTab(page, /Allow list/);
+  await page.locator("#gauge-perm-allow-add").getByRole("button").click();
+  await expect(pickerInput(page, ALLOW_PICKER)).toBeVisible({ timeout: 60_000 });
+}
+
 test.describe("e2e.perm.note", () => {
   test("e2e.perm.note.person_dialog_note_in_activity", async ({ page }) => {
     test.setTimeout(150_000);
@@ -267,3 +287,63 @@ test.describe("e2e.perm.note", () => {
     await expect(page.getByTestId("gauge-give-person-submit")).toBeDisabled();
   });
 });
+
+for (const look of LOOKS) {
+  test.describe(`e2e.perm.allow_picker [${look}]`, () => {
+    test.beforeEach(async ({ page }) => {
+      test.setTimeout(150_000);
+      await seedAuth(page, "admin");
+      await useLook(page, look);
+    });
+
+    test(`e2e.perm.allow_picker.finds_group_past_first_page [${look}]`, async ({ page }) => {
+      await createPermission(page, `AP-Group-${look}-${Date.now()}`);
+      await openAllowDialog(page);
+      // Part of the name, any case: the picker asks Gauge as you type.
+      const list = await searchPicker(page, ALLOW_PICKER, "night wat");
+      const row = pickerRow(list, NEWEST_PICKER_GROUP, true).first();
+      await expect(row).toBeVisible({ timeout: 30_000 });
+      await expectNoA11yViolations(page, `allow list group search (${look})`);
+      await clickRow(row);
+      await page.getByTestId("gauge-give-access-submit").click();
+      await expect(page.getByTestId("gauge-permission-notice")).toBeVisible({ timeout: 60_000 });
+      await openTab(page, /Allow list/);
+      await expect(
+        page.getByTestId("gauge-perm-allow").getByText(NEWEST_PICKER_GROUP, { exact: true }),
+      ).toBeVisible({ timeout: 60_000 });
+    });
+
+    test(`e2e.perm.allow_picker.adds_service_user_by_handle [${look}]`, async ({ page }) => {
+      const { fixtures } = await seedAuth(page, "admin");
+      const handle = fixtures.foreign_service_user_handle;
+      await createPermission(page, `AP-SU-${look}-${Date.now()}`);
+      await openAllowDialog(page);
+      // The picker matches the handle as typed; a leading "@" finds nothing yet (lepton-app's
+      // service user search doesn't drop it).
+      const list = await searchPicker(page, ALLOW_PICKER, handle);
+      const row = list
+        .locator('[data-testid="person-picker-row"][data-kind="service_user"]')
+        .filter({ hasText: ADMIN_AGENT_NAME })
+        .first();
+      await expect(row).toBeVisible({ timeout: 30_000 });
+      await expectNoA11yViolations(page, `allow list service user search (${look})`);
+      await clickRow(row);
+      // Add to allow list puts a service user straight on the list; no group needed.
+      await expect(page.getByText("Service users get permissions by joining a group", { exact: false })).toHaveCount(0);
+      await page.getByTestId("gauge-give-access-submit").click();
+      await expect(page.getByTestId("gauge-permission-notice")).toBeVisible({ timeout: 60_000 });
+      await openTab(page, /Allow list/);
+      const allow = page.getByTestId("gauge-perm-allow");
+      await expect(allow.getByText(handle, { exact: false }).first()).toBeVisible({ timeout: 60_000 });
+
+      // And off again from its row menu.
+      await allow.getByRole("button", { name: new RegExp(`^Actions for .*${handle}`) }).first().click();
+      await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+      await page.getByTestId("gauge-remove-confirm-button").click();
+      await expect(page.getByTestId("gauge-permission-notice")).toContainText("is off the allow list", {
+        timeout: 60_000,
+      });
+      await expect(allow.getByText(handle, { exact: false })).toHaveCount(0, { timeout: 60_000 });
+    });
+  });
+}

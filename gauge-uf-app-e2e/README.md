@@ -29,6 +29,10 @@ Default `refresh_requests` is false (avoids wiping allow-list mid-suite). Reques
 pass `true` so the host revokes requestor grants/membership, then mints fresh PENDING
 rows as **requestor** (outsider unauthorized-viewer still works).
 
+The host also seeds 60 filler groups ("Zz picker filler NN") and then "Yarrow Night Watch",
+as System, so Gauge holds more than 50 groups and the allow list picker has to search the
+server to find the newest one.
+
 ## Scenario catalog (implemented)
 
 Auth: `e2e.auth.anonymous_gate`, `e2e.auth.unverified_email_gate`
@@ -48,7 +52,9 @@ Permission detail: `load_happy`, `allow_empty`, `save_happy`, `save_no_admin`, `
 `history_entries` (timeline + description stamp), `history_relation_grant` (Added +
 relation row after grant), `history_acl_deny` (outsider → Not authorized MessageBar);
 `e2e.perm.note.person_dialog_note_in_activity` / `too_long_sad` (Note for the activity log
-in the from-a-person Give access dialog)
+in the from-a-person Give access dialog); `e2e.perm.allow_picker.finds_group_past_first_page`
+and `adds_service_user_by_handle`, each on desktop light, desktop dark and phone with an axe
+check
 
 Groups: index load/search/open/create CTA; create `happy` / `no_admin` / `empty_name` /
 `dup_name`; detail `load_happy`, `save_happy`, `save_no_admin`, `add_member_user`,

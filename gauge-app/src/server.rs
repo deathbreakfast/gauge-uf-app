@@ -443,6 +443,54 @@ pub async fn add_permission_user(
     Ok(())
 }
 
+/// Put a service user on a permission's allow list.
+///
+/// Gauge refuses a caller who can't edit the permission, and a service user the caller can't
+/// see (its owner, or someone who manages every service user).
+#[uf_product_macros::server(step_up)]
+pub async fn add_permission_service_user(
+    /// Unique identifier of the permission to grant.
+    permission_id: String,
+    /// Unique identifier of the service user to grant the permission to.
+    service_user_id: String,
+) -> Result<(), ServerFnError> {
+    let ctx = higgs::Higgs::from_request().await?;
+    require_session(&ctx)?;
+    let service_user = lepton_identity::service_users::ServiceUserId::parse(&service_user_id)
+        .map_err(|_| ServerFnError::new("Invalid service user id"))?;
+    gauge::service::grant_permission_to_service_user_checked(
+        &permission_id,
+        &service_user,
+        &valence_from_ctx(&ctx)?,
+    )
+    .await
+    .map_err(|e| map_service_err("add permission service user", e))?;
+    Ok(())
+}
+
+/// Take a service user off a permission's allow list. The permission's owners and Gauge
+/// admins may, whoever put it there.
+#[uf_product_macros::server(step_up)]
+pub async fn remove_permission_service_user(
+    /// Unique identifier of the permission to revoke.
+    permission_id: String,
+    /// Unique identifier of the service user to revoke the permission from.
+    service_user_id: String,
+) -> Result<(), ServerFnError> {
+    let ctx = higgs::Higgs::from_request().await?;
+    require_session(&ctx)?;
+    let service_user = lepton_identity::service_users::ServiceUserId::parse(&service_user_id)
+        .map_err(|_| ServerFnError::new("Invalid service user id"))?;
+    gauge::service::revoke_permission_from_service_user(
+        &permission_id,
+        &service_user,
+        &valence_from_ctx(&ctx)?,
+    )
+    .await
+    .map_err(|e| map_service_err("remove permission service user", e))?;
+    Ok(())
+}
+
 /// Revoke a direct user permission grant.
 #[uf_product_macros::server(step_up)]
 pub async fn remove_permission_user(
@@ -1501,12 +1549,15 @@ pub async fn search_group_options(
     require_session(&ctx)?;
     let q = query.trim();
     let search = (!q.is_empty()).then(|| q.to_string());
-    let groups = gauge::service::list_groups(&valence_from_ctx(&ctx)?, search)
-        .await
-        .map_err(|e| map_service_err("search groups", e))?;
+    let groups = gauge::service::search_groups(
+        &valence_from_ctx(&ctx)?,
+        search.as_deref(),
+        Some(GROUP_SEARCH_LIMIT),
+    )
+    .await
+    .map_err(|e| map_service_err("search groups", e))?;
     Ok(groups
         .into_iter()
-        .take(GROUP_SEARCH_LIMIT)
         .map(|g| SearchSourceItem {
             source_id: PermissionSearchSourceId::PermissionGroup.as_str().into(),
             id: g.id,
