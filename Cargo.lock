@@ -1345,7 +1345,7 @@ dependencies = [
 [[package]]
 name = "gauge"
 version = "0.1.0"
-source = "git+https://github.com/deathbreakfast/gauge?branch=main#d7a0f9c987f97ec4e03360775948316ad32c3633"
+source = "git+https://github.com/unified-field-dev/gauge?branch=main#d7a0f9c987f97ec4e03360775948316ad32c3633"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5800,7 +5800,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 [[package]]
 name = "uf-appearance"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
+source = "git+https://github.com/unified-field-dev/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
 dependencies = [
  "icondata",
  "inventory",
@@ -5812,7 +5812,7 @@ dependencies = [
 [[package]]
 name = "uf-help"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
+source = "git+https://github.com/unified-field-dev/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5836,7 +5836,7 @@ dependencies = [
 [[package]]
 name = "uf-help-macros"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
+source = "git+https://github.com/unified-field-dev/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -5847,7 +5847,7 @@ dependencies = [
 [[package]]
 name = "uf-integrations"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
+source = "git+https://github.com/unified-field-dev/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
 dependencies = [
  "icondata",
  "inventory",
@@ -5931,7 +5931,7 @@ dependencies = [
 [[package]]
 name = "uf-product"
 version = "0.3.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
+source = "git+https://github.com/unified-field-dev/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5971,7 +5971,7 @@ dependencies = [
 [[package]]
 name = "uf-product-macros"
 version = "0.1.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
+source = "git+https://github.com/unified-field-dev/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -5999,7 +5999,7 @@ dependencies = [
 [[package]]
 name = "uf-search-core"
 version = "0.1.0"
-source = "git+https://github.com/deathbreakfast/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
+source = "git+https://github.com/unified-field-dev/unified-field-product?branch=main#af9b69e18ee9183fd7cc7e7bc4385c8a9902e0d1"
 dependencies = [
  "anyhow",
  "serde",
