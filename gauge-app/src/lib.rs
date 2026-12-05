@@ -1,8 +1,8 @@
 #![recursion_limit = "256"]
-//! Permission administration app routes and UI composition.
+//! Gauge: the app for permissions, groups and access requests, its routes and UI composition.
 //!
-//! Orbital ops UI for permission domains, permissions, groups, and
-//! request/review under `/permission`. Domain rules and `actor_can` live in the
+//! Orbital ops UI under `/permission`: an Overview, people and service users, permission
+//! domains, permissions, groups, request/review and Gauge's change log. Domain rules and `actor_can` live in the
 //! sibling crate `gauge`
 //! ([gauge](https://github.com/unified-field-dev/gauge)).
 //!
@@ -19,21 +19,27 @@
 //!   membership changes use [`pages::step_up::spawn_with_fresh_totp`].
 //!   [Get started](#add-step-up-to-a-privilege-mutation)
 //!
-//! - **Show History** — Permission and group detail pages open a dialog with a
-//!   paginated Record History timeline ([`pages::shared::history_dialog::HistoryDialog`]).
-//!   The page loader ([`server::get_gauge_history_page_by_cursor`]) pages by
-//!   cursor, so long histories don't re-read earlier entries. It requires a session and
-//!   can-edit on the source (`gauge::service::actor_can_view_history_subject`);
-//!   denied viewers see the same "Not authorized to view this history"
-//!   MessageBar as the server error.
-//!   [Get started](#show-history-on-detail-pages)
+//! - **Activity tab** — Permission, group and domain pages list each change by name
+//!   (When, Who, What changed) in an Activity tab
+//!   ([`pages::shared::record_activity::RecordActivity`]), loaded through
+//!   [`server::get_record_activity`], which Gauge serves to the record's owners and Gauge
+//!   admins.
+//!   [Get started](#activity-on-detail-pages)
 //!
 //! - **Help spotlight tours** — Route-scoped Help steps under [`mod@help_steps`]
-//!   (permissions, create flows, detail pages, groups, requests). Hosts enable
+//!   (Overview, people, permissions, create flows, detail pages, groups, domains,
+//!   requests, activity). Hosts enable
 //!   `offering-help` (or `full`) so `HelpTourPlayer` mounts; call
-//!   [`ensure_help_steps_linked`] so inventory links. Bare `/permission` matches
-//!   inventory `/permission/permissions`.
+//!   [`ensure_help_steps_linked`] so inventory links. Bare `/permission` plays the
+//!   Overview tour only.
 //!   [Get started](#help-spotlight-tours)
+//!
+//! - **Resource bundles and team groups** — A resource-scoped domain's page names its
+//!   resource, links back to it, and lists each action's permission, its holders and the
+//!   roles. Groups another product manages (Polaron teams) get a Teams tab, read-only
+//!   members and an "Access through this group" card, and resource requests read as
+//!   "Chronon job billing-rollup · Can view" ([`mod@resource_access`]).
+//!   [Get started](#serve-resource-access-from-gauge)
 //!
 //! Hosts supply Valence, session chrome, and identity. Schemas, grant
 //! resolution, and Super User bootstrap stay in `gauge`.
@@ -97,7 +103,7 @@
 //! spawn_with_step_up(error, finish_ok, move || {
 //!     let permission_id = permission_id.clone();
 //!     let user_id = user_id.clone();
-//!     async move { add_permission_user(permission_id, user_id).await }
+//!     async move { add_permission_user(permission_id, user_id, None).await }
 //! });
 //! // server: #[uf_product_macros::server(permission = "GaugeAdmin", step_up)]
 //! ```
@@ -105,50 +111,26 @@
 //! On `STEP_UP:step_up_required` / `_expired`, helper opens dialog, verifies
 //! TOTP, retries once; assert completed.
 //!
-//! ## Show History on detail pages
+//! ## Activity on detail pages
 //!
-//! Detail pages embed [`HistoryDialog`](pages::shared::history_dialog::HistoryDialog)
-//! so editors can open a paginated audit timeline without leaving the subject.
-//! The dialog loads when the request opens it; [`get_gauge_history_page_by_cursor`](server::get_gauge_history_page_by_cursor)
-//! enforces session + can-edit on every page, then pages Record History rows by
-//! cursor. [`get_gauge_history_page`](server::get_gauge_history_page) is the same
-//! fetch by offset only.
+//! Detail pages put [`RecordActivity`](pages::shared::record_activity::RecordActivity)
+//! in their Activity tab. It loads when the tab opens, in its own `Suspense`, so the page
+//! around it never falls back.
 //!
-//! **Prerequisites:** Mounted [`PermissionRoutes`]; authenticated session; actor
-//! who can edit the permission or group (or Super User).
+//! **Prerequisites:** Mounted [`PermissionRoutes`]; authenticated session; a Gauge admin
+//! or an owner of the record.
 //!
 //! ```rust,ignore
-//! use gauge_app::pages::shared::history_dialog::HistoryDialog;
-//! use gauge_app::server::get_gauge_history_page_by_cursor;
+//! use gauge::types::{RecordKind, RecordRef};
+//! use gauge_app::pages::shared::record_activity::RecordActivity;
 //! use leptos::prelude::*;
-//! use valence::RecordId;
 //!
-//! let subject_kind = Signal::derive(|| "permission".to_string());
-//! let subject_id = Signal::derive(|| permission_id.get());
-//! view! {
-//!     <HistoryDialog
-//!         subject_kind=subject_kind
-//!         subject_id=subject_id
-//!         trigger_id="gauge-show-history"
-//!     />
-//! }
-//! // SSR path used by the timeline fetcher (can-edit ACL):
-//! let source = RecordId::new("permission", &permission_id.get());
-//! let kinds = Some(vec!["permission_history".into()]);
-//! let page = get_gauge_history_page_by_cursor(0, 25, source.clone(), kinds.clone(), None).await?;
-//! assert!(!page.items.is_empty() || !page.has_more);
-//! if page.has_more {
-//!     // The next page continues after this one's last entry.
-//!     let offset = page.next_request_offset.unwrap_or(25);
-//!     let next = get_gauge_history_page_by_cursor(offset, 25, source, kinds, page.next_cursor).await?;
-//!     assert!(next.items.len() <= 25);
-//! }
-//! assert!(!permission_id.get().is_empty());
+//! let record = RecordRef { kind: RecordKind::Group, id: group_id, label: group_name };
+//! view! { <RecordActivity record=record /> }
 //! ```
 //!
-//! On success the dialog shows Orbital timeline rows (relation grants as
-//! Added/Removed with Avatar). Actors without can-edit get the deny MessageBar
-//! (`Not authorized to view this history`) instead of rows.
+//! Each row names who made the change and what changed ("Added Ravi Menon to the group").
+//! Anyone else sees "You don't have access" instead of rows.
 //!
 //! ## Help spotlight tours
 //!
@@ -176,6 +158,36 @@
 //!
 //! Next: page modules under [`pages`], or domain APIs in `gauge`.
 //!
+//! ## Serve resource access from Gauge
+//!
+//! Apps show who can use one of their resources through uf-product's Access card, and
+//! Gauge answers it: `GaugeResourceAccessBackend` reads the resource's bundle and changes
+//! roles as the signed-in caller. Gauge keeps no list of resource kinds, so the host
+//! registers each kind it serves with `register_resource_kind`, which also gives Gauge's
+//! domain and request pages the "Open in {app}" link. Do both at boot, before serving.
+//!
+//! **Prerequisites:** `ssr`; the resource's bundle ensured at boot or on create (see
+//! `gauge::resource_permissions`).
+//!
+//! ```rust,ignore
+//! use std::sync::Arc;
+//!
+//! gauge_app::register_resource_kind(gauge_app::ResourceKindEntry {
+//!     descriptor: chronon_app::permissions::CHRONON_JOB,
+//!     app: "Chronon",
+//!     href: |id| format!("/chronon/jobs/{id}"),
+//!     default_owner_group: Some("chronon.admins"),
+//! });
+//! // In the per-request context, beside wire_gauge_permissions():
+//! uf_product::access::provide_resource_access_backend(Arc::new(
+//!     gauge_app::GaugeResourceAccessBackend,
+//! ));
+//! ```
+//!
+//! On success the app's Access card lists the resource's roles, and the bundle's domain
+//! page in Gauge links back to the resource. An unregistered kind still shows on the
+//! domain page, without the link, and the backend refuses role changes for it.
+//!
 //! ## Feature flags
 //!
 //! | Flag | What it enables |
@@ -190,6 +202,8 @@
 //! |---------|--------|
 //! | Mount + Features guide | this crate root |
 //! | Higgs server wrappers | [`mod@server`] |
+//! | Resource bundle and team group DTOs | [`mod@resource_access`] |
+//! | Resource access backend, kind registry (SSR) | `GaugeResourceAccessBackend`, `register_resource_kind` |
 //! | Pages / routes | [`pages`], lazy re-exports on this root |
 //! | Help spotlight inventory | [`mod@help_steps`]; call [`ensure_help_steps_linked`] |
 //! | Shell / layout | [`shell`], [`PermissionLayout`] |
@@ -218,13 +232,16 @@ use leptos_router::{
 use uf_product_macros::uf_app;
 
 mod bridge;
-/// Help spotlight tour step inventory for Permission routes.
+/// Shared page pieces such as the error bar.
+pub mod components;
+/// Help spotlight tour step inventory for Gauge routes.
 pub mod help_steps;
 /// Shell layout wrapping routed pages ([`PermissionLayout`]).
 pub mod layout;
 mod lazy_routes;
 pub mod pages;
 pub mod permissions;
+pub mod resource_access;
 pub mod server;
 pub mod shell;
 
@@ -233,25 +250,30 @@ pub mod shell;
 pub mod e2e_lab;
 
 #[cfg(feature = "ssr")]
-pub use bridge::wire_gauge_permissions;
+pub use bridge::{
+    register_resource_kind, registered_resource_kind, wire_gauge_permissions,
+    GaugeResourceAccessBackend, ResourceKindEntry,
+};
 
 pub use help_steps::ensure_help_steps_linked;
 pub use layout::PermissionLayout;
 pub use lazy_routes::{
-    prefetch_family, DomainCreateRoute, DomainDetailRoute, GroupCreateRoute, GroupDetailRoute,
-    GroupsIndexRoute, PermissionCreateRoute, PermissionDetailRoute, PermissionsIndexRoute,
-    RequestDetailRoute, RequestsIndexRoute,
+    prefetch_family, ActivityRoute, DomainCreateRoute, DomainDetailRoute, DomainsIndexRoute,
+    GroupCreateRoute, GroupDetailRoute, GroupsIndexRoute, OverviewRoute, PeopleIndexRoute,
+    PermissionCreateRoute, PermissionDetailRoute, PermissionsIndexRoute, PersonDetailRoute,
+    RequestDetailRoute, RequestsIndexRoute, ServiceUserDetailRoute,
 };
 pub use pages::{
-    DomainCreatePage, DomainDetailPage, GroupCreatePage, GroupDetailPage, GroupsIndexPage,
-    PermissionCreatePage, PermissionDetailPage, PermissionsIndexPage, RequestDetailPage,
-    RequestsIndexPage,
+    ActivityPage, DomainCreatePage, DomainDetailPage, DomainsIndexPage, GroupCreatePage,
+    GroupDetailPage, GroupsIndexPage, OverviewPage, PeopleIndexPage, PermissionCreatePage,
+    PermissionDetailPage, PermissionsIndexPage, PersonDetailPage, RequestDetailPage,
+    RequestsIndexPage, ServiceUserDetailPage,
 };
 
 uf_app! {
-    name: "Permission",
+    name: "Gauge",
     id: "permission",
-    description: "Permission and group administration",
+    description: "Permissions, groups and access requests",
     icon: "🔐",
     version: "0.1.0",
     routes: PermissionRoutes,
@@ -260,7 +282,7 @@ uf_app! {
     permission_manifest: permissions::GaugePermission,
 }
 
-/// Route tree for the Permission app: index/detail/create pages for permissions,
+/// Route tree for Gauge: the Overview, people, service users, activity, and index/detail/create pages for permissions,
 /// groups, domains, and requests. Auth gating lives inside [`PermissionLayout`] so the
 /// app bar stays visible when access is denied.
 #[allow(missing_docs)]
@@ -270,7 +292,12 @@ pub fn PermissionRoutes() -> impl leptos_router::MatchNestedRoutes + Clone {
     crate::help_steps::ensure_help_steps_linked();
     view! {
         <ParentRoute path=path!("permission") view=PermissionLayout>
-            <Route path=path!("") view={Lazy::<PermissionsIndexRoute>::new()} />
+            <Route path=path!("") view={Lazy::<OverviewRoute>::new()} />
+            <Route path=path!("people") view={Lazy::<PeopleIndexRoute>::new()} />
+            <Route path=path!("people/:id") view={Lazy::<PersonDetailRoute>::new()} />
+            <Route path=path!("service-users/:id") view={Lazy::<ServiceUserDetailRoute>::new()} />
+            <Route path=path!("activity") view={Lazy::<ActivityRoute>::new()} />
+            <Route path=path!("domains") view={Lazy::<DomainsIndexRoute>::new()} />
             <Route path=path!("permissions") view={Lazy::<PermissionsIndexRoute>::new()} />
             <Route path=path!("permissions/:id") view={Lazy::<PermissionDetailRoute>::new()} />
             <Route path=path!("create-permission") view={Lazy::<PermissionCreateRoute>::new()} />
