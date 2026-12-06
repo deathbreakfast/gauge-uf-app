@@ -2,7 +2,8 @@
 //!
 //! From a permission: pick a person, service user or group. When a group on the allow list
 //! already holds the permission (and the viewer can change that group), the dialog suggests
-//! adding the person to it instead of a direct grant, so access stays in one place.
+//! adding the person or service user to it instead of a direct grant, so access stays in one
+//! place. Either can still go on the allow list directly.
 //!
 //! From a person: search groups and permissions by name, groups first. A permission given
 //! this way can carry a note for the activity log.
@@ -59,31 +60,33 @@ pub enum GiveAction {
     ServiceUserToGroup { service_user: String, group: String },
     /// Put a user on the allow list.
     UserToAllowList { user: String },
-    /// Put a service user on the allow list (Add to allow list only).
+    /// Put a service user on the allow list.
     ServiceUserToAllowList { service_user: String },
     /// Put a group on the allow list.
     GroupToAllowList { group: String },
 }
 
-/// The action for `target` under `choice` (`"direct"` or a group id). Service users join a
-/// group; they can't go on an allow list from here.
+/// The action for `target` under `choice` (`"direct"` or a group id). People and service
+/// users join the chosen group, or go on the allow list with `"direct"` or no choice.
 #[must_use]
-pub fn give_action(target: &PickTarget, choice: Option<&str>) -> Option<GiveAction> {
+pub fn give_action(target: &PickTarget, choice: Option<&str>) -> GiveAction {
     let group = choice.filter(|c| *c != DIRECT).map(str::to_string);
     match (target, group) {
-        (PickTarget::User(user), Some(group)) => Some(GiveAction::UserToGroup {
+        (PickTarget::User(user), Some(group)) => GiveAction::UserToGroup {
             user: user.clone(),
             group,
-        }),
-        (PickTarget::User(user), None) => Some(GiveAction::UserToAllowList { user: user.clone() }),
-        (PickTarget::ServiceUser(id), Some(group)) => Some(GiveAction::ServiceUserToGroup {
+        },
+        (PickTarget::User(user), None) => GiveAction::UserToAllowList { user: user.clone() },
+        (PickTarget::ServiceUser(id), Some(group)) => GiveAction::ServiceUserToGroup {
             service_user: id.clone(),
             group,
-        }),
-        (PickTarget::ServiceUser(_), None) => None,
-        (PickTarget::Group(group), _) => Some(GiveAction::GroupToAllowList {
+        },
+        (PickTarget::ServiceUser(id), None) => GiveAction::ServiceUserToAllowList {
+            service_user: id.clone(),
+        },
+        (PickTarget::Group(group), _) => GiveAction::GroupToAllowList {
             group: group.clone(),
-        }),
+        },
     }
 }
 
@@ -145,20 +148,11 @@ fn run_give(
     }
 }
 
-/// The action for `target` in the Give access dialog. With `allow_list` (Add to allow list) a
-/// service user goes straight on the allow list; otherwise as [`give_action`].
+/// The action for `target` in the Give access dialog. With `allow_list` (Add to allow list)
+/// every pick goes straight on the allow list; otherwise as [`give_action`].
 #[must_use]
-pub fn dialog_action(
-    target: &PickTarget,
-    choice: Option<&str>,
-    allow_list: bool,
-) -> Option<GiveAction> {
-    match target {
-        PickTarget::ServiceUser(id) if allow_list => Some(GiveAction::ServiceUserToAllowList {
-            service_user: id.clone(),
-        }),
-        _ => give_action(target, choice),
-    }
+pub fn dialog_action(target: &PickTarget, choice: Option<&str>, allow_list: bool) -> GiveAction {
+    give_action(target, if allow_list { None } else { choice })
 }
 
 /// "Give Approve releases": person picker, then the group suggestion.
@@ -169,8 +163,7 @@ pub fn GiveAccessDialog(
     /// The permission, its allow list and the groups to suggest.
     #[prop(into)]
     permission: Signal<GivePermission>,
-    /// Offer service users. From Give access they only join a suggested group; with
-    /// `allow_list` they go on the allow list.
+    /// Offer service users. They get the same choices as people.
     service_users: bool,
     /// Add to allow list: every pick, service users included, goes on the allow list.
     #[prop(optional)]
@@ -211,11 +204,6 @@ pub fn GiveAccessDialog(
             Some((PickTarget::User(_) | PickTarget::ServiceUser(_), _))
         ) && permission.with(|p| !p.suggest_groups.is_empty())
     };
-    let service_user_without_group = move || {
-        !allow_list
-            && matches!(pick.get(), Some((PickTarget::ServiceUser(_), _)))
-            && permission.with(|p| p.suggest_groups.is_empty())
-    };
     let button_label = move || {
         let group_name = choice.get().and_then(|c| {
             permission.with(|p| {
@@ -236,9 +224,7 @@ pub fn GiveAccessDialog(
         let Some((target, label)) = pick.get() else {
             return;
         };
-        let Some(action) = dialog_action(&target, choice.get().as_deref(), allow_list) else {
-            return;
-        };
+        let action = dialog_action(&target, choice.get().as_deref(), allow_list);
         let p = permission.get();
         let confirm = match &action {
             GiveAction::UserToGroup { group, .. }
@@ -303,7 +289,6 @@ pub fn GiveAccessDialog(
                                 <RadioGroup bind=choice>
                                     {move || {
                                         let first = pick.get().map(|(_, l)| first_name(&l)).unwrap_or_default();
-                                        let is_person = matches!(pick.get(), Some((PickTarget::User(_), _)));
                                         let p = permission.get();
                                         let mut radios = p.suggest_groups.iter().enumerate().map(|(i, (id, name))| {
                                             let label = if i == 0 {
@@ -313,11 +298,9 @@ pub fn GiveAccessDialog(
                                             };
                                             view! { <Radio value=id.clone() label=label /> }.into_any()
                                         }).collect::<Vec<_>>();
-                                        if is_person {
-                                            radios.push(view! {
-                                                <Radio value=DIRECT label=format!("Put {first} on the allow list") />
-                                            }.into_any());
-                                        }
+                                        radios.push(view! {
+                                            <Radio value=DIRECT label=format!("Put {first} on the allow list") />
+                                        }.into_any());
                                         radios
                                     }}
                                 </RadioGroup>
@@ -328,9 +311,6 @@ pub fn GiveAccessDialog(
                                         "They also get everything else the group gives.".to_string()
                                     }
                                 }}</Caption1>
-                            </Show>
-                            <Show when=service_user_without_group>
-                                <Caption1>"Service users get permissions by joining a group. Add a group to the allow list first."</Caption1>
                             </Show>
                             <MaybeErrorBar error=error what="this permission" />
                         </Flex>
@@ -343,7 +323,7 @@ pub fn GiveAccessDialog(
                         <Button
                             appearance=ButtonAppearance::Primary
                             attr:data-testid="gauge-give-access-submit"
-                            disabled=Signal::derive(move || pick.get().is_none() || service_user_without_group())
+                            disabled=Signal::derive(move || pick.get().is_none())
                             on_click=Callback::new(give)
                         >
                             {button_label}
@@ -447,12 +427,6 @@ pub fn GiveAccessToPersonDialog(
                 format!("Give {} {name}", who.label),
             )
         };
-        let Some(action) = action else {
-            error.set(Some(
-                "validation: Service users get permissions by joining a group".to_string(),
-            ));
-            return;
-        };
         let sent_note = if takes_note() {
             grant_note(&note.get())
         } else {
@@ -544,18 +518,18 @@ mod tests {
         let user = PickTarget::User("u1".into());
         assert_eq!(
             give_action(&user, Some("g1")),
-            Some(GiveAction::UserToGroup {
+            GiveAction::UserToGroup {
                 user: "u1".into(),
                 group: "g1".into()
-            })
+            }
         );
         assert_eq!(
             give_action(&user, Some(DIRECT)),
-            Some(GiveAction::UserToAllowList { user: "u1".into() })
+            GiveAction::UserToAllowList { user: "u1".into() }
         );
         assert_eq!(
             give_action(&PickTarget::Group("g2".into()), Some("g1")),
-            Some(GiveAction::GroupToAllowList { group: "g2".into() })
+            GiveAction::GroupToAllowList { group: "g2".into() }
         );
     }
 
@@ -563,17 +537,15 @@ mod tests {
     fn add_to_allow_list_takes_service_users_happy() {
         let bot = PickTarget::ServiceUser("s1".into());
         assert_eq!(
-            dialog_action(&bot, Some(DIRECT), true),
-            Some(GiveAction::ServiceUserToAllowList {
+            dialog_action(&bot, Some("g1"), true),
+            GiveAction::ServiceUserToAllowList {
                 service_user: "s1".into()
-            })
+            }
         );
-        // From Give access a service user still needs a group.
-        assert_eq!(dialog_action(&bot, Some(DIRECT), false), None);
         let user = PickTarget::User("u1".into());
         assert_eq!(
-            dialog_action(&user, Some(DIRECT), true),
-            Some(GiveAction::UserToAllowList { user: "u1".into() })
+            dialog_action(&user, Some("g1"), true),
+            GiveAction::UserToAllowList { user: "u1".into() }
         );
     }
 
@@ -598,10 +570,20 @@ mod tests {
     }
 
     #[test]
-    fn service_user_needs_a_group_sad() {
+    fn service_user_goes_direct_or_joins_a_group_happy() {
         let bot = PickTarget::ServiceUser("s1".into());
-        assert_eq!(give_action(&bot, None), None);
-        assert_eq!(give_action(&bot, Some(DIRECT)), None);
-        assert!(give_action(&bot, Some("g1")).is_some());
+        let direct = GiveAction::ServiceUserToAllowList {
+            service_user: "s1".into(),
+        };
+        assert_eq!(give_action(&bot, None), direct);
+        assert_eq!(give_action(&bot, Some(DIRECT)), direct);
+        assert_eq!(dialog_action(&bot, Some(DIRECT), false), direct);
+        assert_eq!(
+            give_action(&bot, Some("g1")),
+            GiveAction::ServiceUserToGroup {
+                service_user: "s1".into(),
+                group: "g1".into()
+            }
+        );
     }
 }
