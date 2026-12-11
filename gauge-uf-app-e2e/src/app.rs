@@ -31,6 +31,10 @@ pub fn App() -> impl IntoView {
     {
         provide_context(crate::e2e_higgs_config());
         gauge_app::wire_gauge_permissions();
+        // The Access card route reads this; the route context alone doesn't reach it.
+        uf_product::access::provide_resource_access_backend(std::sync::Arc::new(
+            gauge_app::GaugeResourceAccessBackend,
+        ));
     }
     provide_shell_auth_menu(|| view! { <HarnessAuthMenu /> });
     // Provide the step-up controller at the root, so the pages and the dialog that
@@ -46,6 +50,7 @@ pub fn App() -> impl IntoView {
                 <Router>
                     <Routes fallback=|| view! { <p>"Not found"</p> }>
                         <Route path=path!("/") view=HomePage/>
+                        <Route path=path!("/e2e/access-card") view=AccessCardPage/>
                         <PermissionRoutesEager />
                     </Routes>
                 </Router>
@@ -71,6 +76,28 @@ fn HomePage() -> impl IntoView {
                     <Body1>"PermissionRoutes host for Playwright."</Body1>
                     <Link href="/permission">"Open /permission"</Link>
                 </Flex>
+            </ContentContainer>
+        </UnifiedFieldShellLayout>
+    }
+}
+
+/// The seeded Chronon job's Access card, served by Gauge.
+#[component]
+fn AccessCardPage() -> impl IntoView {
+    let job = uf_product::access::ResourceRef::new("chronon_job", "billing-rollup")
+        .label("Billing rollup")
+        .noun("job");
+    view! {
+        <UnifiedFieldShellLayout>
+            <ShellAppBar slot>
+                <UnifiedFieldAppBar app_name="Gauge e2e".to_string()>
+                    <ShellAuthMenu slot:auth_menu>
+                        <HostAuthMenu />
+                    </ShellAuthMenu>
+                </UnifiedFieldAppBar>
+            </ShellAppBar>
+            <ContentContainer max_width="900px" data_testid="gauge-e2e-access-card">
+                <uf_product::access::AccessCard resource=job />
             </ContentContainer>
         </UnifiedFieldShellLayout>
     }

@@ -27,6 +27,8 @@ use uf_search_core::{SearchSourceItem, SearchSourceKey};
 
 #[cfg(feature = "ssr")]
 mod activity;
+/// [`broad`] — Everyone and Anyone signed in on a permission's allow list.
+pub mod broad;
 /// [`surfaces`] — reads behind the Overview, People, Domains, request and service user pages.
 pub mod surfaces;
 /// [`viewer::get_viewer_access`] — what the signed-in person may do, read once per page.

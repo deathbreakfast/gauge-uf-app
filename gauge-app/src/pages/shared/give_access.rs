@@ -21,10 +21,14 @@ use uf_product::primitives::{
 
 use crate::components::error_bar::MaybeErrorBar;
 use crate::pages::principal_pick::{
-    pick_target, to_picked, use_group_search, PickTarget, GROUPS_LABEL,
+    broad_group, pick_target, to_picked, use_group_search, PickTarget, BROAD_LABEL, GROUPS_LABEL,
+};
+use crate::pages::shared::broad_access::{
+    chosen_caption, confirmation, confirmation_body, not_view_reason,
 };
 use crate::pages::shared::words::first_name;
 use crate::pages::step_up::{spawn_with_fresh_totp_to, spawn_with_step_up_to};
+use crate::server::broad::{add_permission_broad, BroadAccessOptions, BroadAudience};
 use crate::server::{
     add_group_service_user, add_group_user, add_permission_group, add_permission_user,
     list_permissions, search_group_options, SUPER_USER_GROUP_ID,
@@ -43,6 +47,8 @@ pub struct GivePermission {
     pub suggest_groups: Vec<(String, String)>,
     /// Who is on the allow list now, shown disabled in the picker.
     pub allow_list: Vec<PrincipalRefDto>,
+    /// Whether Everyone and Anyone signed in are offered, and may hold it.
+    pub broad: BroadAccessOptions,
 }
 
 /// Radio value for a direct grant.
@@ -59,6 +65,8 @@ pub enum GiveAction {
     UserToAllowList { user: String },
     /// Put a group on the allow list.
     GroupToAllowList { group: String },
+    /// Put Everyone or Anyone signed in on the allow list (View only).
+    BroadToAllowList { audience: BroadAudience },
 }
 
 /// The action for `target` under `choice` (`"direct"` or a group id). Service users join a
@@ -79,6 +87,9 @@ pub fn give_action(target: &PickTarget, choice: Option<&str>) -> Option<GiveActi
         (PickTarget::ServiceUser(_), None) => None,
         (PickTarget::Group(group), _) => Some(GiveAction::GroupToAllowList {
             group: group.clone(),
+        }),
+        (PickTarget::Broad(audience), _) => Some(GiveAction::BroadToAllowList {
+            audience: *audience,
         }),
     }
 }
@@ -118,6 +129,11 @@ fn run_give(
                 add_permission_group(permission_id.clone(), group.clone())
             });
         }
+        GiveAction::BroadToAllowList { audience } => {
+            spawn_with_step_up_to(confirm, error, done, move || {
+                add_permission_broad(permission_id.clone(), audience)
+            });
+        }
     }
 }
 
@@ -138,13 +154,42 @@ pub fn GiveAccessDialog(
     let query = RwSignal::new(String::new());
     let choice = RwSignal::new(None::<String>);
     let error = RwSignal::new(None::<String>);
-    let groups = use_group_search(query, Signal::derive(|| None));
+    let confirming = RwSignal::new(false);
+    let group_results = use_group_search(query, Signal::derive(|| None));
+    // Everyone and Anyone signed in come first when the host offers them.
+    let groups = Signal::derive(move || {
+        let mut all = permission.with(|p| broad_group(&query.get(), &p.broad));
+        all.extend(group_results.get());
+        all
+    });
+    // On a permission that isn't View they stay listed, dimmed, with the reason below.
+    let broad_dimmed =
+        move || permission.with(|p| !p.broad.offered.is_empty() && !p.broad.view_eligible);
+    let exclude = Signal::derive(move || {
+        permission.with(|p| {
+            let mut out: Vec<_> = p.allow_list.iter().map(to_picked).collect();
+            if !p.broad.view_eligible {
+                out.extend(p.broad.offered.iter().map(|a| PickedPrincipal {
+                    kind: lepton_shell::people::PrincipalKind::Extra(BROAD_LABEL.to_string()),
+                    id: a.key().to_string(),
+                    label: a.label().to_string(),
+                    secondary: None,
+                    image_url: None,
+                }));
+            }
+            out
+        })
+    });
     let pick = Memo::new(move |_| {
         picked
             .get()
             .last()
             .and_then(|p| pick_target(p).map(|t| (t, p.label.clone())))
     });
+    let broad_pick = move || match pick.get() {
+        Some((PickTarget::Broad(audience), _)) => Some(audience),
+        _ => None,
+    };
     // A person or service user gets the suggestion; preselect its first group.
     Effect::new(move |_| {
         let suggest = permission.with(|p| p.suggest_groups.first().map(|g| g.0.clone()));
@@ -160,6 +205,7 @@ pub fn GiveAccessDialog(
         query.set(String::new());
         choice.set(None);
         error.set(None);
+        confirming.set(false);
     };
     let show_suggestion = move || {
         matches!(
@@ -184,6 +230,9 @@ pub fn GiveAccessDialog(
             (Some((PickTarget::User(_) | PickTarget::ServiceUser(_), _)), Some(name)) => {
                 format!("Add to {name}")
             }
+            (Some((PickTarget::Broad(audience), _)), _) if confirming.get() => {
+                permission.with(|p| confirmation(audience, &p.name, &p.key).confirm)
+            }
             _ => "Give access".to_string(),
         }
     };
@@ -191,6 +240,12 @@ pub fn GiveAccessDialog(
         let Some((target, label)) = pick.get() else {
             return;
         };
+        // A broad audience shows what changes first; the code comes after that.
+        if matches!(target, PickTarget::Broad(_)) && !confirming.get() {
+            error.set(None);
+            confirming.set(true);
+            return;
+        }
         let Some(action) = give_action(&target, choice.get().as_deref()) else {
             return;
         };
@@ -205,7 +260,9 @@ pub fn GiveAccessDialog(
                     .map_or_else(|| "the group".to_string(), |g| g.1.clone());
                 format!("Add {label} to {name}")
             }
-            GiveAction::UserToAllowList { .. } | GiveAction::GroupToAllowList { .. } => {
+            GiveAction::UserToAllowList { .. }
+            | GiveAction::GroupToAllowList { .. }
+            | GiveAction::BroadToAllowList { .. } => {
                 format!("Give {label} {}", p.name)
             }
         };
@@ -233,7 +290,7 @@ pub fn GiveAccessDialog(
                                     service_users=service_users
                                     query=query
                                     extra_groups=groups
-                                    exclude=Signal::derive(move || permission.with(|p| p.allow_list.iter().map(to_picked).collect::<Vec<_>>()))
+                                    exclude=exclude
                                     label="Person, service user or group"
                                     placeholder=format!("Search by name, @handle or {}", GROUPS_LABEL.to_lowercase())
                                 />
@@ -241,6 +298,24 @@ pub fn GiveAccessDialog(
                             <Show when=move || pick.get().is_none()>
                                 <Caption1>{move || format!("They pass the {} check once you confirm.", permission.with(|p| p.key.clone()))}</Caption1>
                             </Show>
+                            <Show when=move || pick.get().is_none() && broad_dimmed()>
+                                <span data-testid="gauge-broad-reason">
+                                    <Caption1>{move || permission.with(|p| not_view_reason(&p.name))}</Caption1>
+                                </span>
+                            </Show>
+                            {move || broad_pick().map(|audience| {
+                                let p = permission.get();
+                                if confirming.get() {
+                                    confirmation_body(audience, confirmation(audience, &p.name, &p.key)).into_any()
+                                } else {
+                                    view! {
+                                        <span data-testid="gauge-broad-chosen">
+                                            <Caption1>{chosen_caption(audience, &p.name)}</Caption1>
+                                        </span>
+                                    }
+                                    .into_any()
+                                }
+                            })}
                             <Show when=show_suggestion>
                                 <div data-testid="gauge-give-access-suggest">
                                     <MessageBar intent=MessageBarIntent::Info layout=MessageBarLayout::Multiline>
@@ -290,7 +365,20 @@ pub fn GiveAccessDialog(
                         </div>
                     </DialogContent>
                     <DialogActions>
-                        <Button appearance=ButtonAppearance::Subtle on_click=Callback::new(move |_| { open.set(false); reset(); })>
+                        <Button
+                            appearance=ButtonAppearance::Subtle
+                            attr:data-testid="gauge-give-access-cancel"
+                            on_click=Callback::new(move |_| {
+                                // Cancel on the confirmation goes back to the chosen audience.
+                                if confirming.get() {
+                                    confirming.set(false);
+                                    error.set(None);
+                                } else {
+                                    open.set(false);
+                                    reset();
+                                }
+                            })
+                        >
                             "Cancel"
                         </Button>
                         <Button

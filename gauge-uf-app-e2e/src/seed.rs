@@ -40,6 +40,11 @@ pub struct SeedRequest {
     /// When true, put Release Captains back: `requestor` a member, `outsider` an owner.
     #[serde(default)]
     pub reset_release_captains: bool,
+    /// Broad access switches for this test, comma-separated: `everyone`,
+    /// `anyone_signed_in`. Omitted turns both off. Every seed also takes both off the
+    /// job's permissions, so each test starts private.
+    #[serde(default)]
+    pub broad_access: Option<String>,
 }
 
 fn default_auth() -> String {
@@ -228,6 +233,13 @@ pub async fn seed_data(
             })?;
     }
 
+    crate::resource_access_seed::reset_broad_access(body.broad_access.as_deref())
+        .await
+        .map_err(|e| {
+            log::error!("seed broad_access failed: {e:#}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
     Ok(Json(serde_json::json!({
         "ok": true,
         "auth": kind.as_str(),
@@ -253,6 +265,12 @@ pub async fn seed_data(
             "resource_request_id": fixtures.resource.resource_request_id,
             "release_group_id": fixtures.release_group_id,
             "release_permission_id": fixtures.release_permission_id,
+            "job_view_permission_id": crate::resource_access_seed::job_permission_id(
+                gauge::resource_permissions::ResourceAction::View,
+            ),
+            "job_edit_permission_id": crate::resource_access_seed::job_permission_id(
+                gauge::resource_permissions::ResourceAction::Edit,
+            ),
         }
     })))
 }

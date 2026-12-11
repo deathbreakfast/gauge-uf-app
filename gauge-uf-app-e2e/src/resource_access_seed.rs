@@ -53,6 +53,33 @@ pub struct ResourceFixtures {
     pub resource_request_id: String,
 }
 
+/// The seeded job's permission for `action`.
+#[must_use]
+pub fn job_permission_id(action: ResourceAction) -> String {
+    permission_record_id(E2E_JOB, JOB_ID, action)
+}
+
+/// Set this test's broad access switches from `spec` (`everyone`, `anyone_signed_in`,
+/// comma-separated; `None` turns both off), then take both off the job's View permission
+/// as `admin`, its owner, so each test starts private.
+pub async fn reset_broad_access(spec: Option<&str>) -> anyhow::Result<()> {
+    use gauge::broad_access::{install_broad_access, BroadAccess, BroadPrincipal};
+    let parts: Vec<&str> = spec.unwrap_or_default().split(',').map(str::trim).collect();
+    let admin = crate::e2e_valence::e2e_system_valence().with_actor(Actor::User {
+        user_id: "admin".to_string(),
+    });
+    let view = job_permission_id(ResourceAction::View);
+    for principal in BroadPrincipal::ALL {
+        service::revoke_permission_from_broad(&view, principal, &admin).await?;
+    }
+    install_broad_access(BroadAccess {
+        everyone: parts.contains(&"everyone"),
+        anyone_signed_in: parts.contains(&"anyone_signed_in"),
+        view_only_permissions: Vec::new(),
+    });
+    Ok(())
+}
+
 /// Register the job kind so Gauge's pages can link to it.
 pub fn register_job_kind() {
     gauge_app::register_resource_kind(gauge_app::ResourceKindEntry {

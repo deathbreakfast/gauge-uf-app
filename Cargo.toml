@@ -163,15 +163,16 @@ orbital-markdown = { git = "https://github.com/unified-field-dev/orbital", branc
 orbital-style = { git = "https://github.com/unified-field-dev/orbital", branch = "main" }
 
 # Resource access (Gauge roles and managed groups, uf_product::access) is on the
-# deathbreakfast forks' main ahead of unified-field-dev. Drop these once it lands there.
+# deathbreakfast forks' main ahead of unified-field-dev, and Everyone / Anyone signed in
+# is on their gauge-everyone-grant branches. Drop these once it lands there.
 [patch."https://github.com/unified-field-dev/gauge"]
-gauge = { git = "https://github.com/deathbreakfast/gauge", branch = "main" }
+gauge = { git = "https://github.com/deathbreakfast/gauge", branch = "gauge-everyone-grant" }
 
 [patch."https://github.com/unified-field-dev/unified-field-product"]
-uf-appearance = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "main" }
-uf-help = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "main" }
-uf-help-macros = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "main" }
-uf-integrations = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "main" }
-uf-product = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "main" }
-uf-product-macros = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "main" }
-uf-search-core = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "main" }
+uf-appearance = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "gauge-everyone-grant" }
+uf-help = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "gauge-everyone-grant" }
+uf-help-macros = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "gauge-everyone-grant" }
+uf-integrations = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "gauge-everyone-grant" }
+uf-product = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "gauge-everyone-grant" }
+uf-product-macros = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "gauge-everyone-grant" }
+uf-search-core = { git = "https://github.com/deathbreakfast/unified-field-product", branch = "gauge-everyone-grant" }

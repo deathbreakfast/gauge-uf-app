@@ -14,3 +14,9 @@ requests.spec.ts › e2e.req.detail › e2e.req.detail.no_actions_requestor
 requests.spec.ts › e2e.req.detail › e2e.req.detail.no_actions_outsider
 requests.spec.ts › e2e.req.detail › e2e.req.detail.unauthorized_viewer
 requests.spec.ts › e2e.req.detail › e2e.req.detail.not_found
+broad_access.spec.ts › e2e.broad › e2e.broad.off_host_offers_nothing
+broad_access.spec.ts › e2e.broad › e2e.broad.edit_permission_dims_both
+broad_access.spec.ts › e2e.broad › e2e.broad.everyone_cancel_makes_no_grant
+broad_access.spec.ts › e2e.broad › e2e.broad.everyone_grant_then_make_private
+broad_access.spec.ts › e2e.broad › e2e.broad.signed_in_grant_shows_info
+broad_access.spec.ts › e2e.broad › e2e.broad.activity_filter

@@ -996,6 +996,8 @@ fn AddMembersDialog(
             PickTarget::Group(id) => (PrincipalKind::Group, id),
             PickTarget::User(id) => (PrincipalKind::User, id),
             PickTarget::ServiceUser(id) => (PrincipalKind::ServiceUser, id),
+            // Group pickers never offer Everyone or Anyone signed in; Gauge refuses them.
+            PickTarget::Broad(_) => return,
         };
         open.set(false);
         let done = Callback::new(move |()| refresh.update(|n| *n += 1));

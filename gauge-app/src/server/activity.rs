@@ -109,6 +109,25 @@ async fn describe(
             };
             (ActivityKind::Grant, summary)
         }
+        "granted_broad" => {
+            let who = match value.rsplit(':').next().unwrap_or(value) {
+                "anyone_signed_in" => "Anyone signed in",
+                _ => "Everyone",
+            };
+            let summary = match (who, added) {
+                ("Everyone", true) => {
+                    format!("Gave Everyone {name}: people who aren't signed in can see it too")
+                }
+                ("Everyone", false) => {
+                    format!("Took Everyone off the allow list of {name}: it is private again")
+                }
+                (_, true) => {
+                    format!("Gave Anyone signed in {name}: every signed-in person can see it")
+                }
+                (_, false) => format!("Took Anyone signed in off the allow list of {name}"),
+            };
+            (ActivityKind::BroadAccess, summary)
+        }
         "member_users" | "member_groups" | "member_service_users" => {
             let who = labels.principal(field, value, v).await;
             let summary = if added {

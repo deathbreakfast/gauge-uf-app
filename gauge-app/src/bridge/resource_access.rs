@@ -13,8 +13,8 @@ use gauge::types::{
     PrincipalRefDto,
 };
 use uf_product::access::{
-    AccessEntry, AccessError, AccessView, PrincipalKind, PrincipalRef, PrincipalResults, RequestId,
-    ResourceAccessBackend, ResourceRef, Role,
+    AccessEntry, AccessError, AccessView, BroadAccessState, BroadAudience, PrincipalKind,
+    PrincipalRef, PrincipalResults, RequestId, ResourceAccessBackend, ResourceRef, Role,
 };
 use valence::Valence;
 
@@ -159,7 +159,58 @@ pub(super) fn gauge_kind(principal: &PrincipalRef) -> GaugeKind {
     }
 }
 
+/// The Gauge principal for a broad audience.
+pub(super) fn broad_principal(audience: BroadAudience) -> (GaugeKind, &'static str) {
+    match audience {
+        BroadAudience::AnyoneSignedIn => (GaugeKind::AnyoneSignedIn, "anyone_signed_in"),
+        _ => (GaugeKind::Everyone, "everyone"),
+    }
+}
+
+/// A broad audience for a Gauge principal kind; `None` for people, service users and groups.
+pub(super) fn broad_audience(kind: &GaugeKind) -> Option<BroadAudience> {
+    match kind {
+        GaugeKind::Everyone => Some(BroadAudience::Everyone),
+        GaugeKind::AnyoneSignedIn => Some(BroadAudience::AnyoneSignedIn),
+        _ => None,
+    }
+}
+
+/// The audiences this host's switches offer.
+fn offered_audiences() -> Vec<BroadAudience> {
+    gauge::broad_access::current()
+        .offered()
+        .into_iter()
+        .filter_map(|p| match p {
+            gauge::broad_access::BroadPrincipal::Everyone => Some(BroadAudience::Everyone),
+            gauge::broad_access::BroadPrincipal::AnyoneSignedIn => {
+                Some(BroadAudience::AnyoneSignedIn)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn map_role_err(resource: &ResourceRef, op: &str, e: ResourcePermissionError) -> AccessError {
+    if let ResourcePermissionError::GaugeService { ref source, .. } = e {
+        match source.downcast_ref::<gauge::broad_access::BroadAccessError>() {
+            Some(gauge::broad_access::BroadAccessError::Disabled { principal }) => {
+                return user_err(
+                    op,
+                    format!(
+                        "Gauge refused the grant because {principal} grants are turned off here. Nothing was changed."
+                    ),
+                );
+            }
+            Some(gauge::broad_access::BroadAccessError::NotViewOnly { .. }) => {
+                return user_err(
+                    op,
+                    "Only View can go to Everyone and Anyone signed in. Nothing was changed.",
+                );
+            }
+            _ => {}
+        }
+    }
     match e {
         ResourcePermissionError::LastOwner { .. } => AccessError::LastOwner {
             resource: resource.label_with_id(),
@@ -327,7 +378,10 @@ impl ResourceAccessBackend for GaugeResourceAccessBackend {
                 .await
                 .map_err(|e| backend_err("load access", e))?;
             for dto in detail.map(|d| d.allow_list).unwrap_or_default() {
-                if dto.kind == GaugeKind::Group && dto.id == owners {
+                // Broad grants are their own rows (`broad_access`), not principals.
+                if (dto.kind == GaugeKind::Group && dto.id == owners)
+                    || broad_audience(&dto.kind).is_some()
+                {
                     continue;
                 }
                 let principal = principal_from_dto(&dto);
@@ -387,6 +441,8 @@ impl ResourceAccessBackend for GaugeResourceAccessBackend {
                 .collect(),
             viewer_role: role_from_grants(kind, &held),
             can_maintain: held.contains(&ResourceAction::Maintain),
+            // Gauge doesn't report the reader's own open request here yet.
+            pending_request: None,
         })
     }
 
@@ -474,6 +530,73 @@ impl ResourceAccessBackend for GaugeResourceAccessBackend {
         first
             .map(RequestId)
             .ok_or_else(|| user_err("send the request", "you already hold that role"))
+    }
+
+    async fn broad_access(&self, resource: &ResourceRef) -> Result<BroadAccessState, AccessError> {
+        let kind = kind_entry(resource)?.descriptor;
+        if !kind.actions.contains(&ResourceAction::View) {
+            return Ok(BroadAccessState::default());
+        }
+        let v = session().await?;
+        let record = permission_record_id(kind, &resource.id, ResourceAction::View);
+        // Readers see the Public row too, so this reads the allow list's broad edges rather
+        // than the maintainer-only detail.
+        let granted = match <gauge::generated::Permission as valence::Model>::get(&record, &v, valence::use_!(r"When someone opens a **resource's access card**, **Gauge** **reads its View permission** to show whether Everyone or Anyone signed in can see it. Readers see a Public or Signed in marker; nothing else is shown.")).await {
+            Ok(Some(permission)) => gauge::service::broad_principals_on(&permission, &v)
+                .await
+                .map_err(|e| backend_err("load broad access", e))?,
+            Ok(None) => Vec::new(),
+            Err(e) => return Err(backend_err("load broad access", e)),
+        };
+        let granted = granted
+            .into_iter()
+            .filter_map(|p| match p {
+                gauge::broad_access::BroadPrincipal::Everyone => Some(BroadAudience::Everyone),
+                gauge::broad_access::BroadPrincipal::AnyoneSignedIn => {
+                    Some(BroadAudience::AnyoneSignedIn)
+                }
+                _ => None,
+            })
+            .collect();
+        let can_maintain = actor_holds(&v, kind, &resource.id, ResourceAction::Maintain).await?;
+        Ok(BroadAccessState {
+            offered: if can_maintain {
+                offered_audiences()
+            } else {
+                Vec::new()
+            },
+            granted,
+        })
+    }
+
+    async fn set_broad(
+        &self,
+        resource: &ResourceRef,
+        audience: BroadAudience,
+    ) -> Result<(), AccessError> {
+        let kind = kind_entry(resource)?.descriptor;
+        let v = session().await?;
+        set_principal_role(
+            &v,
+            kind,
+            &resource.id,
+            broad_principal(audience),
+            roles::Role::View,
+        )
+        .await
+        .map_err(|e| map_role_err(resource, "share it", e))
+    }
+
+    async fn remove_broad(
+        &self,
+        resource: &ResourceRef,
+        audience: BroadAudience,
+    ) -> Result<(), AccessError> {
+        let kind = kind_entry(resource)?.descriptor;
+        let v = session().await?;
+        remove_principal(&v, kind, &resource.id, broad_principal(audience))
+            .await
+            .map_err(|e| map_role_err(resource, "stop sharing it", e))
     }
 
     async fn can(&self, resource: &ResourceRef, action: &str) -> Result<bool, AccessError> {
