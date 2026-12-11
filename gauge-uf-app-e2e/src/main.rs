@@ -67,6 +67,9 @@ async fn serve() -> anyhow::Result<()> {
             move || {
                 provide_context::<std::sync::Arc<higgs::HiggsConfig>>(higgs.clone());
                 gauge_app::wire_gauge_permissions();
+                uf_product::access::provide_resource_access_backend(std::sync::Arc::new(
+                    gauge_app::GaugeResourceAccessBackend,
+                ));
             },
             move || shell(leptos_options_for_routes.clone()),
         )
