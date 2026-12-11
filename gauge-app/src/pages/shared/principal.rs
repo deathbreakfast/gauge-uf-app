@@ -8,6 +8,7 @@ pub const fn kind_label(kind: &PrincipalKind) -> &'static str {
     match kind {
         PrincipalKind::Group => "group",
         PrincipalKind::ServiceUser => "service user",
+        PrincipalKind::Everyone | PrincipalKind::AnyoneSignedIn => "broad access",
         _ => "user",
     }
 }
@@ -18,6 +19,8 @@ pub const fn kind_icon(kind: &PrincipalKind) -> icondata::Icon {
     match kind {
         PrincipalKind::Group => icondata::AiTeamOutlined,
         PrincipalKind::ServiceUser => icondata::AiApiOutlined,
+        PrincipalKind::Everyone => icondata::AiGlobalOutlined,
+        PrincipalKind::AnyoneSignedIn => icondata::AiLoginOutlined,
         _ => icondata::AiUserOutlined,
     }
 }

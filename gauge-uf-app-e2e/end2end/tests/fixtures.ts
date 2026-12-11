@@ -42,6 +42,8 @@ export type SeedFixtures = {
   release_group_id: string;
   /** "Approve releases" (`ApproveRelease`), on Release Captains' allow list. */
   release_permission_id: string;
+  job_view_permission_id: string;
+  job_edit_permission_id: string;
 };
 
 /** All Gauge Help inventory keys — seed as seen so non-tour specs stay quiet. */
@@ -332,6 +334,8 @@ export async function seedAuth(
     stepUpWindow?: "valid" | "none";
     /** Put Release Captains back: `requestor` a member, `outsider` an owner. */
     resetReleaseCaptains?: boolean;
+    /** Broad access switches for this test; omitted turns both off. */
+    broadAccess?: ("everyone" | "anyone_signed_in")[];
   },
 ) {
   const helpTour = opts?.help_tour ?? false;
@@ -361,6 +365,7 @@ export async function seedAuth(
       service_user_member: opts?.serviceUserMember ?? false,
       step_up_window: opts?.stepUpWindow ?? null,
       reset_release_captains: opts?.resetReleaseCaptains ?? false,
+      broad_access: opts?.broadAccess?.join(",") ?? null,
     },
   });
   expect(res.ok()).toBeTruthy();

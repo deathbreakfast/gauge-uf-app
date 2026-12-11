@@ -188,6 +188,15 @@
 //! page in Gauge links back to the resource. An unregistered kind still shows on the
 //! domain page, without the link, and the backend refuses role changes for it.
 //!
+//! ## Everyone and Anyone signed in
+//!
+//! Turn either on at boot with `gauge::broad_access::install_broad_access` and Give access
+//! offers it under Broad access, on View permissions only. Picking one shows what changes
+//! and asks to confirm before the code. The permission then carries a Public or Signed in
+//! marker and a banner, its allow list has Make private or Stop sharing, and Activity files
+//! the change under Broad access. The Access card offers the same through
+//! `GaugeResourceAccessBackend`. With both off, which is the default, none of it shows.
+//!
 //! ## Feature flags
 //!
 //! | Flag | What it enables |

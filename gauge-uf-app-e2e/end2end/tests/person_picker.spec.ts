@@ -1,7 +1,7 @@
 /**
  * Person pickers on Gauge's admin pages: permission grants to people and groups,
- * service users joining a group (and holding permissions through it) or, from Give access
- * without a group, being turned away, people-only
+ * service users joining a group (and holding permissions through it) or, from Give access,
+ * going straight on the allow list, people-only
  * owners, domain owners and the permission's owners group. Every scenario runs on a
  * desktop in light mode, a desktop in dark mode and a phone.
  */
@@ -175,21 +175,25 @@ for (const look of LOOKS) {
       });
     });
 
-    test(`pw-gauge-give-service-user-needs-group-sad [${look}]`, async ({ page }) => {
+    test(`pw-gauge-give-service-user-direct-happy [${look}]`, async ({ page }) => {
       await createPermission(page, unique("PP-SU-Give", look));
       await page.keyboard.press("Escape");
-      // Give access (unlike Add to allow list) puts a service user in a group that holds the
-      // permission; with no such group it can't give one.
+      // Give access puts a service user on the allow list just like a person, even when no
+      // group holds the permission.
       await page.locator("#gauge-perm-give").getByRole("button", { name: "Give access" }).click();
       const list = await searchPickerAnswered(page, ALLOW, "agent");
       const agent = serviceUserRows(list).filter({ hasText: ADMIN_AGENT_NAME });
       await expect(agent).toBeVisible({ timeout: 30_000 });
       await clickRow(agent);
+      // Add to allow list's dialog stays in the page, closed; use the open one.
+      const submit = page.locator('[data-testid="gauge-give-access-submit"]:visible');
+      await expect(submit).toBeEnabled({ timeout: 30_000 });
+      await submit.click();
+      await expect(page.getByTestId("gauge-permission-notice")).toBeVisible({ timeout: 60_000 });
+      await page.locator("#gauge-perm-tabs").getByRole("tab", { name: /Allow list/ }).click();
       await expect(
-        page.getByText("Service users get permissions by joining a group.", { exact: false }),
-      ).toBeVisible({ timeout: 30_000 });
-      // Add to allow list's dialog stays in the page, closed; check the open one.
-      await expect(page.locator('[data-testid="gauge-give-access-submit"]:visible')).toBeDisabled();
+        page.getByTestId("gauge-perm-allow").getByText("admin-agent", { exact: false }).first(),
+      ).toBeVisible({ timeout: 60_000 });
     });
 
     test(`pw-gauge-super-user-no-service-users-sad [${look}]`, async ({ page }) => {

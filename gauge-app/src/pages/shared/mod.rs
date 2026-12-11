@@ -1,5 +1,7 @@
 //! Shared UI pieces used across Gauge pages.
 
+/// [`broad_access`] — Everyone and Anyone signed in: words, confirmation and banner.
+pub mod broad_access;
 /// [`give_access::GiveAccessDialog`] — give a permission to a person (with the group suggestion), or access to a person.
 pub mod give_access;
 /// [`query_state::use_query_signal`] / [`query_state::use_index_search`] — list state kept in the URL query and the `?name=` lookup.

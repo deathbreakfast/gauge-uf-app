@@ -30,9 +30,10 @@ use crate::server::surfaces::get_activity_window;
 use crate::server::viewer::use_viewer_access;
 
 /// What changed, as the filter offers it: URL value, label, kind.
-const KINDS: [(&str, &str, ActivityKind); 6] = [
+const KINDS: [(&str, &str, ActivityKind); 7] = [
     ("membership", "Membership", ActivityKind::Membership),
     ("grants", "Allow lists", ActivityKind::Grant),
+    ("broad", "Broad access", ActivityKind::BroadAccess),
     ("groups", "Groups and owners", ActivityKind::Group),
     ("permissions", "Permissions", ActivityKind::Permission),
     ("domains", "Domains", ActivityKind::Domain),
@@ -385,6 +386,8 @@ mod tests {
         assert_eq!(kinds_for("membership"), vec![ActivityKind::Membership]);
         assert_eq!(days_for("7d"), Some(7));
         assert_eq!(kind_label(ActivityKind::Grant), "Allow lists");
+        assert_eq!(kind_label(ActivityKind::BroadAccess), "Broad access");
+        assert_eq!(kinds_for("broad"), vec![ActivityKind::BroadAccess]);
     }
 
     #[test]

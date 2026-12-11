@@ -37,6 +37,8 @@ pub fn paths_text(paths: &[AccessPath]) -> String {
 pub fn kind_word(kind: &PrincipalKind, owner_label: Option<&str>) -> String {
     match (kind, owner_label) {
         (PrincipalKind::Group, _) => "Group".to_string(),
+        (PrincipalKind::Everyone, _) => "Anyone, signed in or not".to_string(),
+        (PrincipalKind::AnyoneSignedIn, _) => "Every signed-in person".to_string(),
         (PrincipalKind::ServiceUser, Some(owner)) => format!("Service user · {owner}'s"),
         (PrincipalKind::ServiceUser, None) => "Service user".to_string(),
         _ => "Person".to_string(),

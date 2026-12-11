@@ -35,6 +35,10 @@ use uf_product::primitives::{
 use uf_search_core::{SearchSourceItem, SearchSourceKey};
 
 use crate::components::error_bar::{ErrorBar, MaybeErrorBar};
+use crate::pages::principal_pick::broad_marker;
+use crate::pages::shared::broad_access::{
+    banner, remove_menu_label, title_marker, use_broad_now, BroadNow, RemoveBroadDialog,
+};
 use crate::pages::shared::give_access::{GiveAccessDialog, GivePermission};
 use crate::pages::shared::record_activity::RecordActivity;
 use crate::pages::shared::remove_confirm::{
@@ -47,6 +51,7 @@ use crate::pages::shared::words::{
     date_view, kind_word, paths_text, plain_name, principal_name_view, service_user_of_row,
 };
 use crate::pages::step_up::spawn_with_step_up_to;
+use crate::server::broad::{get_broad_access_options, remove_permission_broad, BroadAudience};
 use crate::server::viewer::{use_viewer_access, viewer_now};
 use crate::server::{
     delete_permission, get_effective_holders, get_group, get_my_access, get_permission,
@@ -212,6 +217,22 @@ fn PermissionLoaded(
         Signal::derive(move || viewer_now(viewer).can_manage_permission(&id))
     };
     let is_admin = Signal::derive(move || viewer_now(viewer).gauge_admin);
+    // Read beside the page, never inside a Suspense, so a grant never remounts it.
+    let broad_load = crate::pages::shared::local_resource(
+        {
+            let id = id.clone();
+            move || (id.clone(), refresh.get())
+        },
+        |(id, _)| get_broad_access_options(id),
+    );
+    let broad_last = RwSignal::new(crate::server::broad::BroadAccessOptions::default());
+    Effect::new(move |_| {
+        if let Some(Ok(options)) = broad_load.get() {
+            broad_last.set(options);
+        }
+    });
+    let broad = Signal::from(broad_last);
+    provide_context(BroadNow(broad));
     let name = row.with_value(display_name);
     let owners_group_id = row.with_value(|r| r.owners_group_id.clone());
     let owners = crate::pages::shared::local_resource(
@@ -289,6 +310,7 @@ fn PermissionLoaded(
                             <Badge appearance=BadgeAppearance::Tint color=BadgeColor::Brand size=BadgeSize::Small>
                                 {domain_badge}
                             </Badge>
+                            {move || broad.with(|b| title_marker(&b.granted)).map(broad_marker)}
                         </Flex>
                         <MarkdownView markdown=description testid="gauge-perm-description" />
                         <Caption1>"Key " <Code text=key.clone() /></Caption1>
@@ -328,6 +350,7 @@ fn PermissionLoaded(
                     </div>
                 </Flex>
             </div>
+            {move || broad.with(|b| banner(&b.granted))}
             <div data-testid="gauge-perm-facts">
                 <Flex gap=FlexGap::Large wrap=FlexWrap::Wrap>
                     <Fact label="Owned by">
@@ -399,6 +422,7 @@ fn give_permission(
             .map(viewer_now)
             .unwrap_or_default();
     GivePermission {
+        broad: use_broad_now().get(),
         id: row.id.clone(),
         name: display_name(row),
         key: row.name.clone(),
@@ -645,6 +669,30 @@ fn AllowListTab(
     let remove_target = RwSignal::new(None::<RemoveTarget>);
     let add_open = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
+    let broad = use_broad_now();
+    let broad_remove_open = RwSignal::new(false);
+    let broad_remove = RwSignal::new(None::<BroadAudience>);
+    let on_broad_remove = Callback::new(move |()| {
+        let Some(audience) = broad_remove.get() else {
+            return;
+        };
+        let permission_id = row.with_value(|r| r.id.clone());
+        let name = row.with_value(display_name);
+        broad_remove_open.set(false);
+        let confirm = format!("Take {} off the allow list of {name}", audience.label());
+        let done = Callback::new(move |()| {
+            notice.set(Some(match audience {
+                BroadAudience::AnyoneSignedIn => {
+                    format!("{name} is no longer shared with everyone signed in.")
+                }
+                _ => format!("{name} is private again."),
+            }));
+            refresh.update(|n| *n += 1);
+        });
+        spawn_with_step_up_to(confirm, error, done, move || {
+            remove_permission_broad(permission_id.clone(), audience)
+        });
+    });
     let since = Signal::derive(move || {
         holders
             .get()
@@ -714,6 +762,38 @@ fn AllowListTab(
                                 </TableHeader>
                                 <TableBody>
                                     {list.into_iter().map(|p| {
+                                        if let Some(audience) = crate::pages::shared::broad_access::audience_of(&p.kind) {
+                                            let when = since.get().get(&p.id).cloned();
+                                            let menu_label = format!("Actions for {}", audience.label());
+                                            return view! {
+                                                <TableRow attr:data-testid="gauge-perm-allow-row" attr:data-audience=audience.key()>
+                                                    <TableCell>
+                                                        <Flex vertical=true gap=FlexGap::Size(0)>
+                                                            <Flex align=FlexAlign::Center gap=FlexGap::Small>
+                                                                <Body1Strong>{audience.label()}</Body1Strong>
+                                                                {broad_marker(audience)}
+                                                            </Flex>
+                                                            <Caption1>{kind_word(&p.kind, None)}</Caption1>
+                                                        </Flex>
+                                                    </TableCell>
+                                                    <TableCell>{match when {
+                                                        Some(w) => date_view(w).into_any(),
+                                                        None => view! { <Caption1>"—"</Caption1> }.into_any(),
+                                                    }}</TableCell>
+                                                    <TableCell>
+                                                        <Menu on_select=move |action: &str| if action == "remove" {
+                                                            broad_remove.set(Some(audience));
+                                                            broad_remove_open.set(true);
+                                                        }>
+                                                            <MenuTrigger slot>
+                                                                <Button appearance=ButtonAppearance::Subtle icon=icondata::AiMoreOutlined attr:aria-label=menu_label />
+                                                            </MenuTrigger>
+                                                            <MenuItem value="remove">{remove_menu_label(audience)}</MenuItem>
+                                                        </Menu>
+                                                    </TableCell>
+                                                </TableRow>
+                                            }.into_any();
+                                        }
                                         let when = since.get().get(&p.id).cloned();
                                         let kind = kind_word(&p.kind, p.owner_label.as_deref());
                                         let label = p.label.clone();
@@ -740,7 +820,7 @@ fn AllowListTab(
                                                     </Menu>
                                                 </TableCell>
                                             </TableRow>
-                                        }
+                                        }.into_any()
                                     }).collect_view()}
                                 </TableBody>
                             </Table>
@@ -755,6 +835,12 @@ fn AllowListTab(
                 <MaybeErrorBar error=error what="the allow list" />
             </Flex>
             <RemoveConfirmDialog open=remove_open target=remove_target on_confirm=on_remove />
+            <RemoveBroadDialog
+                open=broad_remove_open
+                audience=broad_remove
+                item=Signal::derive(move || row.with_value(display_name))
+                on_confirm=on_broad_remove
+            />
             <GiveAccessDialog
                 open=add_open
                 service_users=true
@@ -767,6 +853,7 @@ fn AllowListTab(
                         key: r.name.clone(),
                         suggest_groups: Vec::new(),
                         allow_list: r.allow_list.clone(),
+                        broad: broad.get(),
                     }
                 })
                 on_done=Callback::new(move |text: String| {

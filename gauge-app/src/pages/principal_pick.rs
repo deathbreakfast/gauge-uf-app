@@ -5,13 +5,20 @@
 use gauge::types::{PrincipalKind as GaugeKind, PrincipalRefDto};
 use lepton_shell::people::{PickedPrincipal, PickerGroup, PickerOption, PrincipalKind};
 use leptos::prelude::*;
-use uf_product::primitives::{Badge, BadgeAppearance, BadgeColor, BadgeSize};
+use uf_product::components::Body1Strong;
+use uf_product::primitives::{
+    Badge, BadgeAppearance, BadgeColor, BadgeSize, Flex, FlexAlign, FlexGap,
+};
 use uf_search_core::SearchSourceItem;
 
+use crate::server::broad::{BroadAccessOptions, BroadAudience};
 use crate::server::search_group_options;
 
 /// Header of the caller-supplied group that lists permission groups.
 pub const GROUPS_LABEL: &str = "Permission groups";
+
+/// Header of the group that lists Everyone and Anyone signed in.
+pub const BROAD_LABEL: &str = "Broad access";
 
 /// The Gauge principal a pick names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +29,8 @@ pub enum PickTarget {
     ServiceUser(String),
     /// A permission group id.
     Group(String),
+    /// Everyone or Anyone signed in.
+    Broad(BroadAudience),
 }
 
 /// What `pick` grants, or `None` for kinds Gauge can't hold (teams, other extra groups).
@@ -32,6 +41,9 @@ pub fn pick_target(pick: &PickedPrincipal) -> Option<PickTarget> {
         PrincipalKind::User => Some(PickTarget::User(id)),
         PrincipalKind::ServiceUser => Some(PickTarget::ServiceUser(id)),
         PrincipalKind::Extra(label) if label == GROUPS_LABEL => Some(PickTarget::Group(id)),
+        PrincipalKind::Extra(label) if label == BROAD_LABEL => {
+            BroadAudience::from_key(&id).map(PickTarget::Broad)
+        }
         PrincipalKind::Team | PrincipalKind::Extra(_) => None,
     }
 }
@@ -41,6 +53,9 @@ pub fn pick_target(pick: &PickedPrincipal) -> Option<PickTarget> {
 pub fn to_picked(principal: &PrincipalRefDto) -> PickedPrincipal {
     let kind = match principal.kind {
         GaugeKind::Group => PrincipalKind::Extra(GROUPS_LABEL.to_string()),
+        GaugeKind::Everyone | GaugeKind::AnyoneSignedIn => {
+            PrincipalKind::Extra(BROAD_LABEL.to_string())
+        }
         GaugeKind::ServiceUser => PrincipalKind::ServiceUser,
         _ => PrincipalKind::User,
     };
@@ -88,6 +103,71 @@ pub fn group_options(items: Vec<SearchSourceItem>, skip: Option<&str>) -> Vec<Pi
     } else {
         vec![PickerGroup {
             label: GROUPS_LABEL.to_string(),
+            options,
+            caption: None,
+            empty_text: None,
+        }]
+    }
+}
+
+/// The line under a broad audience in the picker.
+#[must_use]
+pub const fn broad_secondary(audience: BroadAudience) -> &'static str {
+    match audience {
+        BroadAudience::AnyoneSignedIn => "Every signed-in person",
+        _ => "Anyone, signed in or not",
+    }
+}
+
+/// The Public or Signed in marker.
+pub fn broad_marker(audience: BroadAudience) -> impl IntoView {
+    let color = match audience {
+        BroadAudience::AnyoneSignedIn => BadgeColor::Informative,
+        _ => BadgeColor::Warning,
+    };
+    view! {
+        <span data-testid="gauge-broad-marker" data-audience=audience.key()>
+            <Badge appearance=BadgeAppearance::Tint color=color size=BadgeSize::Small>
+                {audience.marker()}
+            </Badge>
+        </span>
+    }
+}
+
+/// The Broad access group for what's typed in `query`: every offered audience before
+/// typing, then those whose name matches ("every", "signed", "anyone"). Nothing offered
+/// gives no group.
+#[must_use]
+pub fn broad_group(query: &str, options: &BroadAccessOptions) -> Vec<PickerGroup> {
+    let typed = !query.trim().is_empty();
+    let options: Vec<PickerOption> = options
+        .offered
+        .iter()
+        .copied()
+        .filter(|a| !typed || a.matches_query(query))
+        .map(|audience| PickerOption {
+            id: audience.key().to_string(),
+            label: audience.label().to_string(),
+            secondary: Some(broad_secondary(audience).to_string()),
+            // The row draws only the chip, so it carries the name as well as the marker.
+            chip: ViewFn::from(move || {
+                view! {
+                    <span data-testid="gauge-broad-option">
+                        <Flex align=FlexAlign::Center gap=FlexGap::Small>
+                            <Body1Strong>{audience.label()}</Body1Strong>
+                            {broad_marker(audience)}
+                        </Flex>
+                    </span>
+                }
+            }),
+            kind: None,
+        })
+        .collect();
+    if options.is_empty() {
+        Vec::new()
+    } else {
+        vec![PickerGroup {
+            label: BROAD_LABEL.to_string(),
             options,
             caption: None,
             empty_text: None,
@@ -241,6 +321,57 @@ mod tests {
         let ids: Vec<_> = groups[0].options.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(ids, ["a", "c"]);
         assert_eq!(groups[0].options[0].secondary.as_deref(), Some("Readers"));
+    }
+
+    fn offered(both: bool) -> BroadAccessOptions {
+        BroadAccessOptions {
+            offered: if both {
+                vec![BroadAudience::Everyone, BroadAudience::AnyoneSignedIn]
+            } else {
+                vec![BroadAudience::Everyone]
+            },
+            view_eligible: true,
+            granted: Vec::new(),
+        }
+    }
+
+    fn broad_ids(query: &str, options: &BroadAccessOptions) -> Vec<String> {
+        broad_group(query, options)
+            .first()
+            .map(|g| g.options.iter().map(|o| o.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn broad_group_lists_offered_and_matches_names_happy() {
+        let both = offered(true);
+        assert_eq!(broad_ids("", &both), ["everyone", "anyone_signed_in"]);
+        assert_eq!(broad_ids("every", &both), ["everyone"]);
+        assert_eq!(broad_ids("signed", &both), ["anyone_signed_in"]);
+        assert_eq!(broad_ids("anyone", &both), ["everyone", "anyone_signed_in"]);
+        assert_eq!(broad_group("", &both)[0].label, BROAD_LABEL);
+        assert_eq!(
+            pick_target(&pick(PrincipalKind::Extra(BROAD_LABEL.into()), "everyone")),
+            Some(PickTarget::Broad(BroadAudience::Everyone))
+        );
+        let on_list = PrincipalRefDto {
+            kind: GaugeKind::Everyone,
+            id: "everyone".into(),
+            label: "Everyone".into(),
+            owner_label: None,
+        };
+        assert_eq!(to_picked(&on_list).key(), "extra:everyone");
+    }
+
+    #[test]
+    fn broad_group_hidden_when_off_or_unmatched_sad() {
+        assert!(broad_group("", &BroadAccessOptions::default()).is_empty());
+        assert!(broad_group("signed", &offered(false)).is_empty());
+        assert!(broad_group("ravi", &offered(true)).is_empty());
+        assert_eq!(
+            pick_target(&pick(PrincipalKind::Extra(BROAD_LABEL.into()), "nobody")),
+            None
+        );
     }
 
     #[test]

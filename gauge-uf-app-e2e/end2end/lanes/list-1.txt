@@ -17,3 +17,6 @@ resource_access.spec.ts › e2e.rag.domain › e2e.rag.domain.resource_card
 resource_access.spec.ts › e2e.rag.domain › e2e.rag.domain.taxonomy_domain_has_no_card
 resource_access.spec.ts › e2e.rag.requests › e2e.rag.requests.resource_label
 resource_access.spec.ts › e2e.rag.requests › e2e.rag.requests.reviewer_sees_resource_label
+access_card_broad.spec.ts › e2e.card.broad › e2e.card.broad.everyone_locked_view_then_public
+access_card_broad.spec.ts › e2e.card.broad › e2e.card.broad.cancel_confirmation_makes_no_grant
+access_card_broad.spec.ts › e2e.card.broad › e2e.card.broad.off_host_offers_nothing

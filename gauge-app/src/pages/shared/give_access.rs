@@ -2,7 +2,8 @@
 //!
 //! From a permission: pick a person, service user or group. When a group on the allow list
 //! already holds the permission (and the viewer can change that group), the dialog suggests
-//! adding the person to it instead of a direct grant, so access stays in one place.
+//! adding the person or service user to it instead of a direct grant, so access stays in one
+//! place. Either can still go on the allow list directly.
 //!
 //! From a person: search groups and permissions by name, groups first. A permission given
 //! this way can carry a note for the activity log.
@@ -22,10 +23,14 @@ use uf_product::primitives::{
 
 use crate::components::error_bar::MaybeErrorBar;
 use crate::pages::principal_pick::{
-    pick_target, to_picked, use_group_search, PickTarget, GROUPS_LABEL,
+    broad_group, pick_target, to_picked, use_group_search, PickTarget, BROAD_LABEL, GROUPS_LABEL,
+};
+use crate::pages::shared::broad_access::{
+    chosen_caption, confirmation, confirmation_body, not_view_reason,
 };
 use crate::pages::shared::words::first_name;
 use crate::pages::step_up::{spawn_with_fresh_totp_to, spawn_with_step_up_to};
+use crate::server::broad::{add_permission_broad, BroadAccessOptions, BroadAudience};
 use crate::server::{
     add_group_service_user, add_group_user, add_permission_group, add_permission_service_user,
     add_permission_user, list_permissions, search_group_options, MAX_GRANT_NOTE_CHARS,
@@ -45,6 +50,8 @@ pub struct GivePermission {
     pub suggest_groups: Vec<(String, String)>,
     /// Who is on the allow list now, shown disabled in the picker.
     pub allow_list: Vec<PrincipalRefDto>,
+    /// Whether Everyone and Anyone signed in are offered, and may hold it.
+    pub broad: BroadAccessOptions,
 }
 
 /// Radio value for a direct grant.
@@ -59,31 +66,38 @@ pub enum GiveAction {
     ServiceUserToGroup { service_user: String, group: String },
     /// Put a user on the allow list.
     UserToAllowList { user: String },
-    /// Put a service user on the allow list (Add to allow list only).
+    /// Put a service user on the allow list.
     ServiceUserToAllowList { service_user: String },
     /// Put a group on the allow list.
     GroupToAllowList { group: String },
+    /// Put Everyone or Anyone signed in on the allow list (View only).
+    BroadToAllowList { audience: BroadAudience },
 }
 
-/// The action for `target` under `choice` (`"direct"` or a group id). Service users join a
-/// group; they can't go on an allow list from here.
+/// The action for `target` under `choice` (`"direct"` or a group id). People and service
+/// users join the chosen group, or go on the allow list with `"direct"` or no choice.
 #[must_use]
-pub fn give_action(target: &PickTarget, choice: Option<&str>) -> Option<GiveAction> {
+pub fn give_action(target: &PickTarget, choice: Option<&str>) -> GiveAction {
     let group = choice.filter(|c| *c != DIRECT).map(str::to_string);
     match (target, group) {
-        (PickTarget::User(user), Some(group)) => Some(GiveAction::UserToGroup {
+        (PickTarget::User(user), Some(group)) => GiveAction::UserToGroup {
             user: user.clone(),
             group,
-        }),
-        (PickTarget::User(user), None) => Some(GiveAction::UserToAllowList { user: user.clone() }),
-        (PickTarget::ServiceUser(id), Some(group)) => Some(GiveAction::ServiceUserToGroup {
+        },
+        (PickTarget::User(user), None) => GiveAction::UserToAllowList { user: user.clone() },
+        (PickTarget::ServiceUser(id), Some(group)) => GiveAction::ServiceUserToGroup {
             service_user: id.clone(),
             group,
-        }),
-        (PickTarget::ServiceUser(_), None) => None,
-        (PickTarget::Group(group), _) => Some(GiveAction::GroupToAllowList {
+        },
+        (PickTarget::ServiceUser(id), None) => GiveAction::ServiceUserToAllowList {
+            service_user: id.clone(),
+        },
+        (PickTarget::Group(group), _) => GiveAction::GroupToAllowList {
             group: group.clone(),
-        }),
+        },
+        (PickTarget::Broad(audience), _) => GiveAction::BroadToAllowList {
+            audience: *audience,
+        },
     }
 }
 
@@ -142,23 +156,19 @@ fn run_give(
                 add_permission_group(permission_id.clone(), group.clone())
             });
         }
+        GiveAction::BroadToAllowList { audience } => {
+            spawn_with_step_up_to(confirm, error, done, move || {
+                add_permission_broad(permission_id.clone(), audience)
+            });
+        }
     }
 }
 
-/// The action for `target` in the Give access dialog. With `allow_list` (Add to allow list) a
-/// service user goes straight on the allow list; otherwise as [`give_action`].
+/// The action for `target` in the Give access dialog. With `allow_list` (Add to allow list)
+/// every pick goes straight on the allow list; otherwise as [`give_action`].
 #[must_use]
-pub fn dialog_action(
-    target: &PickTarget,
-    choice: Option<&str>,
-    allow_list: bool,
-) -> Option<GiveAction> {
-    match target {
-        PickTarget::ServiceUser(id) if allow_list => Some(GiveAction::ServiceUserToAllowList {
-            service_user: id.clone(),
-        }),
-        _ => give_action(target, choice),
-    }
+pub fn dialog_action(target: &PickTarget, choice: Option<&str>, allow_list: bool) -> GiveAction {
+    give_action(target, if allow_list { None } else { choice })
 }
 
 /// "Give Approve releases": person picker, then the group suggestion.
@@ -169,8 +179,7 @@ pub fn GiveAccessDialog(
     /// The permission, its allow list and the groups to suggest.
     #[prop(into)]
     permission: Signal<GivePermission>,
-    /// Offer service users. From Give access they only join a suggested group; with
-    /// `allow_list` they go on the allow list.
+    /// Offer service users. They get the same choices as people.
     service_users: bool,
     /// Add to allow list: every pick, service users included, goes on the allow list.
     #[prop(optional)]
@@ -182,13 +191,42 @@ pub fn GiveAccessDialog(
     let query = RwSignal::new(String::new());
     let choice = RwSignal::new(None::<String>);
     let error = RwSignal::new(None::<String>);
-    let groups = use_group_search(query, Signal::derive(|| None));
+    let confirming = RwSignal::new(false);
+    let group_results = use_group_search(query, Signal::derive(|| None));
+    // Everyone and Anyone signed in come first when the host offers them.
+    let groups = Signal::derive(move || {
+        let mut all = permission.with(|p| broad_group(&query.get(), &p.broad));
+        all.extend(group_results.get());
+        all
+    });
+    // On a permission that isn't View they stay listed, dimmed, with the reason below.
+    let broad_dimmed =
+        move || permission.with(|p| !p.broad.offered.is_empty() && !p.broad.view_eligible);
+    let exclude = Signal::derive(move || {
+        permission.with(|p| {
+            let mut out: Vec<_> = p.allow_list.iter().map(to_picked).collect();
+            if !p.broad.view_eligible {
+                out.extend(p.broad.offered.iter().map(|a| PickedPrincipal {
+                    kind: lepton_shell::people::PrincipalKind::Extra(BROAD_LABEL.to_string()),
+                    id: a.key().to_string(),
+                    label: a.label().to_string(),
+                    secondary: None,
+                    image_url: None,
+                }));
+            }
+            out
+        })
+    });
     let pick = Memo::new(move |_| {
         picked
             .get()
             .last()
             .and_then(|p| pick_target(p).map(|t| (t, p.label.clone())))
     });
+    let broad_pick = move || match pick.get() {
+        Some((PickTarget::Broad(audience), _)) => Some(audience),
+        _ => None,
+    };
     // A person or service user gets the suggestion; preselect its first group.
     Effect::new(move |_| {
         let suggest = permission.with(|p| p.suggest_groups.first().map(|g| g.0.clone()));
@@ -204,17 +242,13 @@ pub fn GiveAccessDialog(
         query.set(String::new());
         choice.set(None);
         error.set(None);
+        confirming.set(false);
     };
     let show_suggestion = move || {
         matches!(
             pick.get(),
             Some((PickTarget::User(_) | PickTarget::ServiceUser(_), _))
         ) && permission.with(|p| !p.suggest_groups.is_empty())
-    };
-    let service_user_without_group = move || {
-        !allow_list
-            && matches!(pick.get(), Some((PickTarget::ServiceUser(_), _)))
-            && permission.with(|p| p.suggest_groups.is_empty())
     };
     let button_label = move || {
         let group_name = choice.get().and_then(|c| {
@@ -229,6 +263,9 @@ pub fn GiveAccessDialog(
             (Some((PickTarget::User(_) | PickTarget::ServiceUser(_), _)), Some(name)) => {
                 format!("Add to {name}")
             }
+            (Some((PickTarget::Broad(audience), _)), _) if confirming.get() => {
+                permission.with(|p| confirmation(audience, &p.name, &p.key).confirm)
+            }
             _ => "Give access".to_string(),
         }
     };
@@ -236,9 +273,13 @@ pub fn GiveAccessDialog(
         let Some((target, label)) = pick.get() else {
             return;
         };
-        let Some(action) = dialog_action(&target, choice.get().as_deref(), allow_list) else {
+        // A broad audience shows what changes first; the code comes after that.
+        if matches!(target, PickTarget::Broad(_)) && !confirming.get() {
+            error.set(None);
+            confirming.set(true);
             return;
-        };
+        }
+        let action = dialog_action(&target, choice.get().as_deref(), allow_list);
         let p = permission.get();
         let confirm = match &action {
             GiveAction::UserToGroup { group, .. }
@@ -252,7 +293,8 @@ pub fn GiveAccessDialog(
             }
             GiveAction::UserToAllowList { .. }
             | GiveAction::ServiceUserToAllowList { .. }
-            | GiveAction::GroupToAllowList { .. } => {
+            | GiveAction::GroupToAllowList { .. }
+            | GiveAction::BroadToAllowList { .. } => {
                 format!("Give {label} {}", p.name)
             }
         };
@@ -280,7 +322,7 @@ pub fn GiveAccessDialog(
                                     service_users=service_users
                                     query=query
                                     extra_groups=groups
-                                    exclude=Signal::derive(move || permission.with(|p| p.allow_list.iter().map(to_picked).collect::<Vec<_>>()))
+                                    exclude=exclude
                                     label="Person, service user or group"
                                     placeholder=format!("Search by name, @handle or {}", GROUPS_LABEL.to_lowercase())
                                 />
@@ -288,6 +330,24 @@ pub fn GiveAccessDialog(
                             <Show when=move || pick.get().is_none()>
                                 <Caption1>{move || format!("They pass the {} check once you confirm.", permission.with(|p| p.key.clone()))}</Caption1>
                             </Show>
+                            <Show when=move || pick.get().is_none() && broad_dimmed()>
+                                <span data-testid="gauge-broad-reason">
+                                    <Caption1>{move || permission.with(|p| not_view_reason(&p.name))}</Caption1>
+                                </span>
+                            </Show>
+                            {move || broad_pick().map(|audience| {
+                                let p = permission.get();
+                                if confirming.get() {
+                                    confirmation_body(audience, confirmation(audience, &p.name, &p.key)).into_any()
+                                } else {
+                                    view! {
+                                        <span data-testid="gauge-broad-chosen">
+                                            <Caption1>{chosen_caption(audience, &p.name)}</Caption1>
+                                        </span>
+                                    }
+                                    .into_any()
+                                }
+                            })}
                             <Show when=show_suggestion>
                                 <div data-testid="gauge-give-access-suggest">
                                     <MessageBar intent=MessageBarIntent::Info layout=MessageBarLayout::Multiline>
@@ -303,7 +363,6 @@ pub fn GiveAccessDialog(
                                 <RadioGroup bind=choice>
                                     {move || {
                                         let first = pick.get().map(|(_, l)| first_name(&l)).unwrap_or_default();
-                                        let is_person = matches!(pick.get(), Some((PickTarget::User(_), _)));
                                         let p = permission.get();
                                         let mut radios = p.suggest_groups.iter().enumerate().map(|(i, (id, name))| {
                                             let label = if i == 0 {
@@ -313,11 +372,9 @@ pub fn GiveAccessDialog(
                                             };
                                             view! { <Radio value=id.clone() label=label /> }.into_any()
                                         }).collect::<Vec<_>>();
-                                        if is_person {
-                                            radios.push(view! {
-                                                <Radio value=DIRECT label=format!("Put {first} on the allow list") />
-                                            }.into_any());
-                                        }
+                                        radios.push(view! {
+                                            <Radio value=DIRECT label=format!("Put {first} on the allow list") />
+                                        }.into_any());
                                         radios
                                     }}
                                 </RadioGroup>
@@ -329,21 +386,31 @@ pub fn GiveAccessDialog(
                                     }
                                 }}</Caption1>
                             </Show>
-                            <Show when=service_user_without_group>
-                                <Caption1>"Service users get permissions by joining a group. Add a group to the allow list first."</Caption1>
-                            </Show>
                             <MaybeErrorBar error=error what="this permission" />
                         </Flex>
                         </div>
                     </DialogContent>
                     <DialogActions>
-                        <Button appearance=ButtonAppearance::Subtle on_click=Callback::new(move |_| { open.set(false); reset(); })>
+                        <Button
+                            appearance=ButtonAppearance::Subtle
+                            attr:data-testid="gauge-give-access-cancel"
+                            on_click=Callback::new(move |_| {
+                                // Cancel on the confirmation goes back to the chosen audience.
+                                if confirming.get() {
+                                    confirming.set(false);
+                                    error.set(None);
+                                } else {
+                                    open.set(false);
+                                    reset();
+                                }
+                            })
+                        >
                             "Cancel"
                         </Button>
                         <Button
                             appearance=ButtonAppearance::Primary
                             attr:data-testid="gauge-give-access-submit"
-                            disabled=Signal::derive(move || pick.get().is_none() || service_user_without_group())
+                            disabled=Signal::derive(move || pick.get().is_none())
                             on_click=Callback::new(give)
                         >
                             {button_label}
@@ -447,12 +514,6 @@ pub fn GiveAccessToPersonDialog(
                 format!("Give {} {name}", who.label),
             )
         };
-        let Some(action) = action else {
-            error.set(Some(
-                "validation: Service users get permissions by joining a group".to_string(),
-            ));
-            return;
-        };
         let sent_note = if takes_note() {
             grant_note(&note.get())
         } else {
@@ -544,18 +605,18 @@ mod tests {
         let user = PickTarget::User("u1".into());
         assert_eq!(
             give_action(&user, Some("g1")),
-            Some(GiveAction::UserToGroup {
+            GiveAction::UserToGroup {
                 user: "u1".into(),
                 group: "g1".into()
-            })
+            }
         );
         assert_eq!(
             give_action(&user, Some(DIRECT)),
-            Some(GiveAction::UserToAllowList { user: "u1".into() })
+            GiveAction::UserToAllowList { user: "u1".into() }
         );
         assert_eq!(
             give_action(&PickTarget::Group("g2".into()), Some("g1")),
-            Some(GiveAction::GroupToAllowList { group: "g2".into() })
+            GiveAction::GroupToAllowList { group: "g2".into() }
         );
     }
 
@@ -563,17 +624,15 @@ mod tests {
     fn add_to_allow_list_takes_service_users_happy() {
         let bot = PickTarget::ServiceUser("s1".into());
         assert_eq!(
-            dialog_action(&bot, Some(DIRECT), true),
-            Some(GiveAction::ServiceUserToAllowList {
+            dialog_action(&bot, Some("g1"), true),
+            GiveAction::ServiceUserToAllowList {
                 service_user: "s1".into()
-            })
+            }
         );
-        // From Give access a service user still needs a group.
-        assert_eq!(dialog_action(&bot, Some(DIRECT), false), None);
         let user = PickTarget::User("u1".into());
         assert_eq!(
-            dialog_action(&user, Some(DIRECT), true),
-            Some(GiveAction::UserToAllowList { user: "u1".into() })
+            dialog_action(&user, Some("g1"), true),
+            GiveAction::UserToAllowList { user: "u1".into() }
         );
     }
 
@@ -598,10 +657,20 @@ mod tests {
     }
 
     #[test]
-    fn service_user_needs_a_group_sad() {
+    fn service_user_goes_direct_or_joins_a_group_happy() {
         let bot = PickTarget::ServiceUser("s1".into());
-        assert_eq!(give_action(&bot, None), None);
-        assert_eq!(give_action(&bot, Some(DIRECT)), None);
-        assert!(give_action(&bot, Some("g1")).is_some());
+        let direct = GiveAction::ServiceUserToAllowList {
+            service_user: "s1".into(),
+        };
+        assert_eq!(give_action(&bot, None), direct);
+        assert_eq!(give_action(&bot, Some(DIRECT)), direct);
+        assert_eq!(dialog_action(&bot, Some(DIRECT), false), direct);
+        assert_eq!(
+            give_action(&bot, Some("g1")),
+            GiveAction::ServiceUserToGroup {
+                service_user: "s1".into(),
+                group: "g1".into()
+            }
+        );
     }
 }
