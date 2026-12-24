@@ -10,8 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gauge::types::{
-    GroupMemberRow, PermissionGroupDetailDto, PermissionRequestTargetKind, PrincipalKind,
-    PrincipalRefDto, RecordKind, RecordRef,
+    GroupMemberRow, PermissionGroupDetailDto, PrincipalKind, PrincipalRefDto, RecordKind, RecordRef,
 };
 use lepton_shell::people::{PersonPicker, PickedPrincipal};
 use leptos::prelude::*;
@@ -38,9 +37,7 @@ use crate::pages::shared::record_activity::RecordActivity;
 use crate::pages::shared::remove_confirm::{
     remove_action, RemoveConfirmDialog, RemoveFrom, RemoveTarget,
 };
-use crate::pages::shared::request_access::{
-    requested_for_handle, wants_request_dialog, RequestAccessDialog,
-};
+use crate::pages::shared::request_port::GaugeRequestDialog;
 use crate::pages::shared::resource_cards::GroupResourceAccessCard;
 use crate::pages::shared::words::{
     first_name, kind_word, plain_name, principal_name_view, service_user_of_row, when_view,
@@ -53,6 +50,9 @@ use crate::server::{
     get_group, get_group_access, get_group_managed, get_group_members, remove_group_group,
     remove_group_owner_user, remove_group_service_user, remove_group_user, update_group,
     UpdateGroupInput, SUPER_USER_GROUP_ID,
+};
+use uf_product::permissions::{
+    requested_for_handle, wants_request_dialog, PermissionRequestTarget, RequestSentNotice,
 };
 
 /// Tab values.
@@ -319,6 +319,7 @@ fn GroupLoaded(
     let edit_open = RwSignal::new(false);
     let delete_open = RwSignal::new(false);
     let request_open = RwSignal::new(false);
+    let request_sent = RwSignal::new(false);
     let query = use_query_map();
     let preselect_for = Signal::derive(move || requested_for_handle(&query.read()));
     Effect::new(move |_| {
@@ -450,9 +451,16 @@ fn GroupLoaded(
                             </div>
                             <div id="gauge-group-request-access">
                                 <Show when=move || !can_manage.get() && can_request>
-                                    <Button appearance=ButtonAppearance::Primary on_click=Callback::new(move |_| request_open.set(true))>
-                                        "Request access"
-                                    </Button>
+                                    <Show
+                                        when=move || request_sent.get()
+                                        fallback=move || view! {
+                                            <Button appearance=ButtonAppearance::Primary on_click=Callback::new(move |_| request_open.set(true))>
+                                                "Request access"
+                                            </Button>
+                                        }
+                                    >
+                                        <RequestSentNotice />
+                                    </Show>
                                 </Show>
                             </div>
                             <Show when=move || is_admin.get()>
@@ -524,12 +532,13 @@ fn GroupLoaded(
                 <EditGroupDialog open=edit_open row=row.get_value() refresh=refresh />
                 <DeleteGroupDialog open=delete_open row=row.get_value() />
             </Show>
-            <RequestAccessDialog
+            <GaugeRequestDialog
                 open=request_open
-                target_kind=PermissionRequestTargetKind::Group
-                target_id=Signal::derive(move || row.with_value(|r| r.id.clone()))
+                target=Signal::derive(move || {
+                    row.with_value(|r| PermissionRequestTarget::group(r.id.clone(), r.name.clone()))
+                })
                 preselect_for=preselect_for
-                on_submitted=Callback::new(move |()| refresh.update(|n| *n += 1))
+                on_sent=Callback::new(move |()| request_sent.set(true))
             />
         </Flex>
     }

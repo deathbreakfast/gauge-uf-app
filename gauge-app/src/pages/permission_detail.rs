@@ -10,8 +10,7 @@ use std::sync::Arc;
 
 use gauge::search_sources::PermissionSearchSourceId;
 use gauge::types::{
-    HolderRow, PermissionDetailDto, PermissionRequestTargetKind, PrincipalKind, PrincipalRefDto,
-    RecordKind, RecordRef,
+    HolderRow, PermissionDetailDto, PrincipalKind, PrincipalRefDto, RecordKind, RecordRef,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local_scoped;
@@ -44,9 +43,7 @@ use crate::pages::shared::record_activity::RecordActivity;
 use crate::pages::shared::remove_confirm::{
     remove_action, RemoveConfirmDialog, RemoveFrom, RemoveTarget,
 };
-use crate::pages::shared::request_access::{
-    requested_for_handle, wants_request_dialog, RequestAccessDialog,
-};
+use crate::pages::shared::request_port::GaugeRequestDialog;
 use crate::pages::shared::words::{
     date_view, kind_word, paths_text, plain_name, principal_name_view, service_user_of_row,
 };
@@ -57,6 +54,9 @@ use crate::server::{
     delete_permission, get_effective_holders, get_group, get_my_access, get_permission,
     list_domains, remove_permission_group, remove_permission_service_user, remove_permission_user,
     search_principals, update_permission, UpdatePermissionInput,
+};
+use uf_product::permissions::{
+    requested_for_handle, wants_request_dialog, PermissionRequestTarget, RequestSentNotice,
 };
 
 /// Tab values.
@@ -265,6 +265,7 @@ fn PermissionLoaded(
     });
 
     let request_open = RwSignal::new(false);
+    let request_sent = RwSignal::new(false);
     let query = use_query_map();
     let preselect_for = Signal::derive(move || requested_for_handle(&query.read()));
     let can_request = row.with_value(|r| r.can_request_access);
@@ -319,9 +320,16 @@ fn PermissionLoaded(
                         <Flex gap=FlexGap::Small>
                             <div id="gauge-perm-request-access">
                                 <Show when=move || viewer_ready.get() && !can_edit.get() && can_request>
-                                    <Button appearance=ButtonAppearance::Primary on_click=Callback::new(move |_| request_open.set(true))>
-                                        "Request access"
-                                    </Button>
+                                    <Show
+                                        when=move || request_sent.get()
+                                        fallback=move || view! {
+                                            <Button appearance=ButtonAppearance::Primary on_click=Callback::new(move |_| request_open.set(true))>
+                                                "Request access"
+                                            </Button>
+                                        }
+                                    >
+                                        <RequestSentNotice />
+                                    </Show>
                                 </Show>
                             </div>
                             <div id="gauge-perm-give">
@@ -399,12 +407,13 @@ fn PermissionLoaded(
                 <EditPermissionDialog open=edit_open row=row.get_value() refresh=refresh />
                 <DeletePermissionDialog open=delete_open row=row.get_value() />
             </Show>
-            <RequestAccessDialog
+            <GaugeRequestDialog
                 open=request_open
-                target_kind=PermissionRequestTargetKind::Permission
-                target_id=Signal::derive(move || row.with_value(|r| r.id.clone()))
+                target=Signal::derive(move || {
+                    row.with_value(|r| PermissionRequestTarget::permission(r.id.clone(), display_name(r)))
+                })
                 preselect_for=preselect_for
-                on_submitted=Callback::new(move |()| refresh.update(|n| *n += 1))
+                on_sent=Callback::new(move |()| request_sent.set(true))
             />
         </Flex>
     }

@@ -276,21 +276,11 @@ test.describe("e2e.req.decide", () => {
     });
     await waitForHydrated(page);
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText(/^Ask to join /)).toBeVisible({ timeout: 60_000 });
-    const facts = dialog.getByTestId("gauge-request-facts");
-    await expect(facts.getByText("Reviewed by")).toBeVisible();
-    await expect(facts.getByText("Members get")).toBeVisible();
+    await expect(dialog.getByTestId("permission-request-fields")).toBeVisible({ timeout: 60_000 });
+    await expect(dialog.getByTestId("permission-request-goes-to")).toContainText(/Goes to the owners of /);
     await dialog.locator("textarea").fill(`outsider asks ${Date.now()}`);
-    await dialog.getByRole("button", { name: "Send request", exact: true }).click();
-    await expect(dialog.getByText(/^Request sent to /)).toBeVisible({ timeout: 60_000 });
-    await dialog.getByRole("button", { name: "Done", exact: true }).click();
-
-    await page.goto(`/permission/groups/${fixtures.group_id}?request=1`, {
-      waitUntil: "domcontentloaded",
-    });
-    await waitForHydrated(page);
-    await expect(page.getByRole("dialog").getByText("You already asked")).toBeVisible({
-      timeout: 60_000,
-    });
+    await dialog.getByTestId("permission-request-send").click();
+    await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+    await expect(page.getByTestId("permission-request-sent")).toBeVisible({ timeout: 30_000 });
   });
 });
