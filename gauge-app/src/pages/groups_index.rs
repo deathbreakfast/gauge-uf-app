@@ -13,9 +13,9 @@ use uf_product::primitives::{
 };
 
 use crate::pages::shared::query_state::use_index_search;
-use uf_product::permissions::{requested_for_handle, wants_request_dialog};
 use crate::resource_access::GroupRowDto;
 use crate::server::{list_group_rows, list_groups};
+use uf_product::permissions::{requested_for_handle, wants_request_dialog};
 
 /// Tab value for every group.
 const ALL_TAB: &str = "all";

@@ -10,8 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gauge::types::{
-    GroupMemberRow, PermissionGroupDetailDto, PrincipalKind,
-    PrincipalRefDto, RecordKind, RecordRef,
+    GroupMemberRow, PermissionGroupDetailDto, PrincipalKind, PrincipalRefDto, RecordKind, RecordRef,
 };
 use lepton_shell::people::{PersonPicker, PickedPrincipal};
 use leptos::prelude::*;
@@ -39,9 +38,6 @@ use crate::pages::shared::remove_confirm::{
     remove_action, RemoveConfirmDialog, RemoveFrom, RemoveTarget,
 };
 use crate::pages::shared::request_port::GaugeRequestDialog;
-use uf_product::permissions::{
-    requested_for_handle, wants_request_dialog, PermissionRequestTarget, RequestSentNotice,
-};
 use crate::pages::shared::resource_cards::GroupResourceAccessCard;
 use crate::pages::shared::words::{
     first_name, kind_word, plain_name, principal_name_view, service_user_of_row, when_view,
@@ -54,6 +50,9 @@ use crate::server::{
     get_group, get_group_access, get_group_managed, get_group_members, remove_group_group,
     remove_group_owner_user, remove_group_service_user, remove_group_user, update_group,
     UpdateGroupInput, SUPER_USER_GROUP_ID,
+};
+use uf_product::permissions::{
+    requested_for_handle, wants_request_dialog, PermissionRequestTarget, RequestSentNotice,
 };
 
 /// Tab values.
@@ -539,10 +538,7 @@ fn GroupLoaded(
                     row.with_value(|r| PermissionRequestTarget::group(r.id.clone(), r.name.clone()))
                 })
                 preselect_for=preselect_for
-                on_sent=Callback::new(move |()| {
-                    request_sent.set(true);
-                    refresh.update(|n| *n += 1);
-                })
+                on_sent=Callback::new(move |()| request_sent.set(true))
             />
         </Flex>
     }

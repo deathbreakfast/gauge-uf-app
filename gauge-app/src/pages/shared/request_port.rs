@@ -1,5 +1,5 @@
 //! Gauge's side of uf-product's `PermissionRequestDialog`: the port over Gauge's server
-//! functions, and [`GaugeRequestDialog`], the dialog wired to it for a group or permission page.
+//! functions, and `GaugeRequestDialog`, the dialog wired to it for a group or permission page.
 
 use std::sync::Arc;
 
@@ -80,19 +80,15 @@ pub fn GaugeRequestDialog(
         move || open.get().then(|| target.get()),
         |target| async move {
             let target = target?;
-            let line = get_request_reviewers(vec![review_target(
-                &gauge_kind(target.kind),
-                &target.id,
-            )])
-            .await
-            .ok()?
-            .pop()?;
+            let line =
+                get_request_reviewers(vec![review_target(&gauge_kind(target.kind), &target.id)])
+                    .await
+                    .ok()?
+                    .pop()?;
             (!line.is_empty()).then_some(vec![line])
         },
     );
-    let owners = Signal::derive(move || {
-        reviewers.get().flatten().unwrap_or_default()
-    });
+    let owners = Signal::derive(move || reviewers.get().flatten().unwrap_or_default());
     view! {
         <PermissionRequestDialog
             open=open
