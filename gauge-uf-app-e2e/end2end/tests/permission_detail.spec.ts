@@ -132,7 +132,7 @@ test.describe("e2e.perm.detail", () => {
     await expect(requestBtn).toBeVisible({ timeout: 60_000 });
     await requestBtn.click();
     const dialog = page.getByRole("dialog");
-    // Runs before request_submit_happy: once outsider has asked, the dialog says so instead.
+    // Runs before request_submit_happy: once outsider has asked, sending again returns the already-pending error.
     await expect(dialog.getByTestId("permission-request-fields")).toBeVisible({ timeout: 30_000 });
     await dialog.getByTestId("permission-request-send").click();
     await expect(dialog.getByTestId("permission-request-error")).toContainText(/Add a reason/i, {
