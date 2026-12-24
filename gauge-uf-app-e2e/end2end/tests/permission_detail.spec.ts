@@ -133,9 +133,11 @@ test.describe("e2e.perm.detail", () => {
     await requestBtn.click();
     const dialog = page.getByRole("dialog");
     // Runs before request_submit_happy: once outsider has asked, the dialog says so instead.
-    await expect(dialog.getByTestId("gauge-request-facts")).toBeVisible({ timeout: 30_000 });
-    await dialog.getByRole("button", { name: "Send request", exact: true }).click();
-    await expect(dialog.getByText(/Say why you need it/i)).toBeVisible({ timeout: 30_000 });
+    await expect(dialog.getByTestId("permission-request-fields")).toBeVisible({ timeout: 30_000 });
+    await dialog.getByTestId("permission-request-send").click();
+    await expect(dialog.getByTestId("permission-request-error")).toContainText(/Add a reason/i, {
+      timeout: 30_000,
+    });
   });
 
   test("e2e.perm.detail.request_submit_happy", async ({ page }) => {
@@ -147,11 +149,9 @@ test.describe("e2e.perm.detail", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible({ timeout: 15_000 });
     await dialog.locator("textarea").fill(`outsider needs access ${Date.now()}`);
-    await dialog.getByRole("button", { name: "Send request", exact: true }).click();
-    await expect(dialog.getByTestId("gauge-request-sent")).toBeVisible({ timeout: 60_000 });
-    await expect(dialog.getByText(/^Request sent to /)).toBeVisible();
-    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await dialog.getByTestId("permission-request-send").click();
     await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+    await expect(page.getByTestId("permission-request-sent")).toBeVisible({ timeout: 30_000 });
   });
 
   test("e2e.perm.detail.not_found", async ({ page }) => {

@@ -6,8 +6,8 @@ pub mod broad_access;
 pub mod give_access;
 /// [`query_state::use_query_signal`] / [`query_state::use_index_search`] — list state kept in the URL query and the `?name=` lookup.
 pub mod query_state;
-/// [`request_access::RequestAccessDialog`] — Request Access dialog and its `?request=` / `?for=` URL helpers.
-pub mod request_access;
+/// [`request_port::GaugeRequestDialog`] — uf-product's request dialog wired to Gauge's server functions.
+pub mod request_port;
 
 /// [`principal`] — kind label and icon for user, group and service-user rows.
 pub mod principal;

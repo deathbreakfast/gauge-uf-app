@@ -24,27 +24,24 @@ async function openCreatorsRequest(page: Page, forHandle: string) {
  */
 async function requestForServiceUser(page: Page, handle: string, allowPending = false) {
   const dialog = await openCreatorsRequest(page, handle);
-  await expect(dialog.locator("#gauge-request-for select")).toHaveValue(handle, {
+  await expect(dialog.getByTestId("permission-request-for").locator("select")).toHaveValue(handle, {
     timeout: 60_000,
   });
   await dialog.locator("textarea").fill(`pw service user request ${Date.now()}`);
-  await dialog.getByRole("button", { name: "Send request", exact: true }).click();
-  const sent = dialog.getByTestId("gauge-request-sent");
+  await dialog.getByTestId("permission-request-send").click();
+  const sent = page.getByTestId("permission-request-sent");
   if (allowPending) {
     const pending = dialog.getByText(/already pending/);
     await expect(async () => {
       if (await pending.isVisible()) {
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-      } else if (await sent.isVisible()) {
-        await dialog.getByRole("button", { name: "Done", exact: true }).click();
       }
       await expect(dialog).toHaveCount(0, { timeout: 1_000 });
     }).toPass({ timeout: 60_000 });
     return;
   }
-  await expect(sent).toBeVisible({ timeout: 60_000 });
-  await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+  await expect(sent).toBeVisible({ timeout: 30_000 });
 }
 
 test.describe("gauge.open-by-name", () => {
@@ -135,7 +132,7 @@ test.describe("gauge.request-for-service-user", () => {
     await expect(
       dialog.getByText(`@${foreign} isn't one of your active service users.`),
     ).toBeVisible({ timeout: 60_000 });
-    await expect(dialog.locator("#gauge-request-for select")).toHaveValue("");
+    await expect(dialog.getByTestId("permission-request-for").locator("select")).toHaveValue("");
     await expect(dialog.locator(`option[value="${foreign}"]`)).toHaveCount(0);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
