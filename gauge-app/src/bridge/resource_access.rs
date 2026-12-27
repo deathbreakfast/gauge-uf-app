@@ -9,12 +9,13 @@ use gauge::resource_permissions::{
 };
 use gauge::service::GaugeServiceError;
 use gauge::types::{
-    PermissionRequestCreateInput, PermissionRequestTargetKind, PrincipalKind as GaugeKind,
-    PrincipalRefDto,
+    PermissionDetailDto, PermissionGroupDetailDto, PermissionRequestCreateInput,
+    PermissionRequestTargetKind, PrincipalKind as GaugeKind, PrincipalRefDto,
 };
 use uf_product::access::{
-    AccessEntry, AccessError, AccessView, BroadAccessState, BroadAudience, PrincipalKind,
-    PrincipalRef, PrincipalResults, RequestId, ResourceAccessBackend, ResourceRef, Role,
+    owned_resource_ids, AccessEntry, AccessError, AccessView, BroadAccessState, BroadAudience,
+    PrincipalKind, PrincipalRef, PrincipalResults, RequestId, ResourceAccessBackend, ResourceRef,
+    Role,
 };
 use valence::Valence;
 
@@ -134,6 +135,135 @@ pub(super) fn request_targets(
             )
         })
         .collect())
+}
+
+/// Grants per principal key: the principal, the actions it holds, and whether it is an owner.
+pub(super) type Grants = BTreeMap<String, (PrincipalRef, Vec<ResourceAction>, bool)>;
+
+/// Record one allow-list row (`Some(action)`) or one owners-group member (`None`).
+///
+/// Broad grants and the resource's own owners group are their own rows (`broad_access`),
+/// not principals, so allow-list rows for them are skipped.
+pub(super) fn add_grant(
+    grants: &mut Grants,
+    owners: &str,
+    dto: &PrincipalRefDto,
+    action: Option<ResourceAction>,
+) {
+    if action.is_some()
+        && ((dto.kind == GaugeKind::Group && dto.id == owners)
+            || broad_audience(&dto.kind).is_some())
+    {
+        return;
+    }
+    let principal = principal_from_dto(dto);
+    let slot = grants
+        .entry(principal.key())
+        .or_insert_with(|| (principal, Vec::new(), false));
+    match action {
+        Some(action) => slot.1.push(action),
+        None => slot.2 = true,
+    }
+}
+
+/// The Access card's rows for one resource, from its grants.
+pub(super) fn entries_from_grants(
+    entry: &ResourceKindEntry,
+    grants: Grants,
+    managed: &HashMap<String, (u32, bool)>,
+) -> Vec<AccessEntry> {
+    let kind = entry.descriptor;
+    grants
+        .into_values()
+        .filter_map(|(mut principal, actions, owner)| {
+            let role = if owner {
+                Role::Owner
+            } else {
+                role_from_grants(kind, &actions)?
+            };
+            let is_group = principal.kind == PrincipalKind::Group;
+            if let Some((member_count, _)) = managed.get(&principal.id).filter(|_| is_group) {
+                principal.kind = PrincipalKind::Team {
+                    org: None,
+                    member_count: *member_count,
+                };
+            }
+            let default_owner =
+                is_group && entry.default_owner_group == Some(principal.id.as_str());
+            let umbrella = is_group && is_umbrella_group(kind, &principal.id);
+            Some(AccessEntry {
+                principal,
+                role,
+                default_owner,
+                umbrella,
+            })
+        })
+        .collect()
+}
+
+/// The kind's permission rows grouped by resource id, with the action each row grants.
+///
+/// Permission names are `{prefix}.{id}.{Action}`; rows of other kinds or with an action the
+/// kind doesn't declare are left out.
+pub(super) fn group_by_resource(
+    kind: ResourceKindDescriptor,
+    details: &[PermissionDetailDto],
+) -> BTreeMap<String, Vec<(ResourceAction, &PermissionDetailDto)>> {
+    let mut out: BTreeMap<String, Vec<(ResourceAction, &PermissionDetailDto)>> = BTreeMap::new();
+    for detail in details {
+        let Some(rest) = detail
+            .name
+            .strip_prefix(kind.prefix)
+            .and_then(|r| r.strip_prefix('.'))
+        else {
+            continue;
+        };
+        let Some((id, action)) = rest.rsplit_once('.') else {
+            continue;
+        };
+        let Some(action) = kind.actions.iter().find(|a| a.as_str() == action) else {
+            continue;
+        };
+        out.entry(id.to_string())
+            .or_default()
+            .push((*action, detail));
+    }
+    out
+}
+
+/// `actor` plus every group it belongs to, directly or through nested groups.
+///
+/// `groups` are Gauge group details as the session actor can read them: a group's members
+/// are only listed to its owners and admins, so a group the actor can't see into adds nothing.
+pub(super) fn actor_principals(
+    actor: &PrincipalRef,
+    groups: &[PermissionGroupDetailDto],
+) -> Vec<PrincipalRef> {
+    let mut out = vec![actor.clone()];
+    let mut joined: Vec<&PermissionGroupDetailDto> = Vec::new();
+    loop {
+        let before = joined.len();
+        for group in groups {
+            if joined.iter().any(|g| g.id == group.id) {
+                continue;
+            }
+            let member = group.members.iter().any(|m| {
+                let p = principal_from_dto(m);
+                out.iter().any(|o| o.key() == p.key())
+            });
+            if member {
+                joined.push(group);
+                out.push(PrincipalRef {
+                    kind: PrincipalKind::Group,
+                    id: group.id.clone(),
+                    label: group.name.clone(),
+                });
+            }
+        }
+        if joined.len() == before {
+            return out;
+        }
+    }
 }
 
 fn principal_from_dto(dto: &PrincipalRefDto) -> PrincipalRef {
@@ -370,26 +500,14 @@ impl ResourceAccessBackend for GaugeResourceAccessBackend {
         // Grants per principal. Gauge fills allow lists only for maintainers, so other
         // readers see their own role and an empty table.
         let owners = owners_group_id(kind, &resource.id);
-        let mut grants: BTreeMap<String, (PrincipalRef, Vec<ResourceAction>, bool)> =
-            BTreeMap::new();
+        let mut grants = Grants::new();
         for action in kind.actions {
             let record = permission_record_id(kind, &resource.id, *action);
             let detail = gauge::service::get_permission_detail(&record, &v)
                 .await
                 .map_err(|e| backend_err("load access", e))?;
             for dto in detail.map(|d| d.allow_list).unwrap_or_default() {
-                // Broad grants are their own rows (`broad_access`), not principals.
-                if (dto.kind == GaugeKind::Group && dto.id == owners)
-                    || broad_audience(&dto.kind).is_some()
-                {
-                    continue;
-                }
-                let principal = principal_from_dto(&dto);
-                grants
-                    .entry(principal.key())
-                    .or_insert_with(|| (principal, Vec::new(), false))
-                    .1
-                    .push(*action);
+                add_grant(&mut grants, &owners, &dto, Some(*action));
             }
         }
         if let Some(group) = gauge::service::get_group_detail(&owners, &v)
@@ -397,41 +515,12 @@ impl ResourceAccessBackend for GaugeResourceAccessBackend {
             .map_err(|e| backend_err("load owners", e))?
         {
             for dto in group.owner_users.iter().chain(&group.members) {
-                let principal = principal_from_dto(dto);
-                grants
-                    .entry(principal.key())
-                    .or_insert_with(|| (principal, Vec::new(), false))
-                    .2 = true;
+                add_grant(&mut grants, &owners, dto, None);
             }
         }
 
         let managed = managed_groups(&v).await?;
-        let entries = grants
-            .into_values()
-            .filter_map(|(mut principal, actions, owner)| {
-                let role = if owner {
-                    Role::Owner
-                } else {
-                    role_from_grants(kind, &actions)?
-                };
-                let is_group = principal.kind == PrincipalKind::Group;
-                if let Some((member_count, _)) = managed.get(&principal.id).filter(|_| is_group) {
-                    principal.kind = PrincipalKind::Team {
-                        org: None,
-                        member_count: *member_count,
-                    };
-                }
-                let default_owner =
-                    is_group && entry.default_owner_group == Some(principal.id.as_str());
-                let umbrella = is_group && is_umbrella_group(kind, &principal.id);
-                Some(AccessEntry {
-                    principal,
-                    role,
-                    default_owner,
-                    umbrella,
-                })
-            })
-            .collect();
+        let entries = entries_from_grants(&entry, grants, &managed);
 
         Ok(AccessView {
             entries,
@@ -607,5 +696,44 @@ impl ResourceAccessBackend for GaugeResourceAccessBackend {
         };
         let v = session().await?;
         actor_holds(&v, kind, &resource.id, *action).await
+    }
+
+    async fn owned_by(&self, actor: &PrincipalRef, kind: &str) -> Result<Vec<String>, AccessError> {
+        let Some(entry) = registered_resource_kind(kind) else {
+            return Ok(Vec::new());
+        };
+        let descriptor = entry.descriptor;
+        let v = session().await?;
+        let details = gauge::service::list_permissions(&v, Some(format!("{}.", descriptor.prefix)))
+            .await
+            .map_err(|e| backend_err("list owned resources", e))?;
+        let groups = gauge::service::list_groups(&v, None)
+            .await
+            .map_err(|e| backend_err("list owned resources", e))?;
+        let principals = actor_principals(actor, &groups);
+        let managed = managed_groups(&v).await?;
+
+        let mut resources = Vec::new();
+        for (id, rows) in group_by_resource(descriptor, &details) {
+            let owners = owners_group_id(descriptor, &id);
+            let mut grants = Grants::new();
+            for (action, detail) in rows {
+                for dto in &detail.allow_list {
+                    add_grant(&mut grants, &owners, dto, Some(action));
+                }
+            }
+            if let Some(group) = groups.iter().find(|g| g.id == owners) {
+                for dto in group.owner_users.iter().chain(&group.members) {
+                    add_grant(&mut grants, &owners, dto, None);
+                }
+            }
+            resources.push((id, entries_from_grants(&entry, grants, &managed)));
+        }
+        Ok(owned_resource_ids(
+            resources
+                .iter()
+                .map(|(id, rows)| (id.as_str(), rows.as_slice())),
+            &principals,
+        ))
     }
 }
