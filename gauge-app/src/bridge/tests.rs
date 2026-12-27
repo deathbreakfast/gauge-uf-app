@@ -262,7 +262,7 @@ fn the_actors_principals_include_nested_groups() {
         group("parent", vec![dto(GaugeKind::Group, "team_a")]),
         group("elsewhere", vec![dto(GaugeKind::User, "sam")]),
     ];
-    let ids: Vec<String> = actor_principals(&actor("noor"), &groups)
+    let ids: Vec<String> = actor_principals(&actor("noor"), &groups, &HashMap::new())
         .into_iter()
         .map(|p| p.id)
         .collect();
@@ -282,7 +282,9 @@ fn owned(
         href: |id| format!("/jobs/{id}"),
         default_owner_group: Some("test.job.admins"),
     };
-    let principals = actor_principals(who, groups);
+    // team_a is a managed team group, as Gauge's group list reports it in production.
+    let managed = HashMap::from([("team_a".to_string(), (2, false))]);
+    let principals = actor_principals(who, groups, &managed);
     let mut by_resource: std::collections::BTreeMap<&str, Grants> = Default::default();
     for (resource, action, kind, id) in rows {
         let action = JOB.actions.iter().find(|a| a.as_str() == *action).copied();
@@ -295,7 +297,7 @@ fn owned(
     }
     let resources: Vec<(&str, Vec<uf_product::access::AccessEntry>)> = by_resource
         .into_iter()
-        .map(|(r, g)| (r, entries_from_grants(&entry, g, &HashMap::new())))
+        .map(|(r, g)| (r, entries_from_grants(&entry, g, &managed)))
         .collect();
     owned_resource_ids(
         resources.iter().map(|(r, e)| (*r, e.as_slice())),

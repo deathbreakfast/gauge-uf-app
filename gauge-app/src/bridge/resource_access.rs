@@ -235,10 +235,23 @@ pub(super) fn group_by_resource(
 ///
 /// `groups` are Gauge group details as the session actor can read them: a group's members
 /// are only listed to its owners and admins, so a group the actor can't see into adds nothing.
+/// Managed groups are `Team`s, the same as in [`entries_from_grants`], so the keys line up
+/// when [`owned_resource_ids`] matches them against a resource's rows.
 pub(super) fn actor_principals(
     actor: &PrincipalRef,
     groups: &[PermissionGroupDetailDto],
+    managed: &HashMap<String, (u32, bool)>,
 ) -> Vec<PrincipalRef> {
+    let group_principal = |id: &str, label: &str| PrincipalRef {
+        kind: managed
+            .get(id)
+            .map_or(PrincipalKind::Group, |(count, _)| PrincipalKind::Team {
+                org: None,
+                member_count: *count,
+            }),
+        id: id.to_string(),
+        label: label.to_string(),
+    };
     let mut out = vec![actor.clone()];
     let mut joined: Vec<&PermissionGroupDetailDto> = Vec::new();
     loop {
@@ -248,16 +261,16 @@ pub(super) fn actor_principals(
                 continue;
             }
             let member = group.members.iter().any(|m| {
-                let p = principal_from_dto(m);
+                let p = if m.kind == GaugeKind::Group {
+                    group_principal(&m.id, &m.label)
+                } else {
+                    principal_from_dto(m)
+                };
                 out.iter().any(|o| o.key() == p.key())
             });
             if member {
                 joined.push(group);
-                out.push(PrincipalRef {
-                    kind: PrincipalKind::Group,
-                    id: group.id.clone(),
-                    label: group.name.clone(),
-                });
+                out.push(group_principal(&group.id, &group.name));
             }
         }
         if joined.len() == before {
@@ -710,8 +723,8 @@ impl ResourceAccessBackend for GaugeResourceAccessBackend {
         let groups = gauge::service::list_groups(&v, None)
             .await
             .map_err(|e| backend_err("list owned resources", e))?;
-        let principals = actor_principals(actor, &groups);
         let managed = managed_groups(&v).await?;
+        let principals = actor_principals(actor, &groups, &managed);
 
         let mut resources = Vec::new();
         for (id, rows) in group_by_resource(descriptor, &details) {
