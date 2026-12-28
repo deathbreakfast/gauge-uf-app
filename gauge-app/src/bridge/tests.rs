@@ -7,12 +7,13 @@ use gauge::resource_permissions::{
     ResourceKindDescriptor, UmbrellaPolicy,
 };
 use gauge::types::{PermissionRequestTargetKind, PrincipalKind as GaugeKind};
-use uf_product::access::{PrincipalKind, PrincipalRef, Role};
+use uf_product::access::{owned_resource_ids, PrincipalKind, PrincipalRef, Role};
 
 use super::kinds::{register_resource_kind, registered_resource_kind, ResourceKindEntry};
 use super::resource_access::{
-    from_gauge_role, gauge_kind, is_umbrella_group, request_targets, role_from_grants,
-    split_groups, to_gauge_role,
+    actor_principals, add_grant, entries_from_grants, from_gauge_role, gauge_kind,
+    group_by_resource, is_umbrella_group, request_targets, role_from_grants, split_groups,
+    to_gauge_role, Grants,
 };
 
 const JOB: ResourceKindDescriptor = ResourceKindDescriptor {
@@ -186,4 +187,144 @@ fn registering_a_kind_again_replaces_it() {
     assert_eq!(entry.map(|e| e.app), Some("Second"));
     assert_eq!(entry.map(|e| (e.href)("x")).as_deref(), Some("/second/x"));
     assert!(registered_resource_kind("unknown_kind").is_none());
+}
+
+// ---- owned_by ----------------------------------------------------------------------------
+
+fn dto(kind: GaugeKind, id: &str) -> gauge::types::PrincipalRefDto {
+    gauge::types::PrincipalRefDto {
+        kind,
+        id: id.into(),
+        label: id.into(),
+        owner_label: None,
+    }
+}
+
+fn permission(
+    name: &str,
+    allow: Vec<gauge::types::PrincipalRefDto>,
+) -> gauge::types::PermissionDetailDto {
+    gauge::types::PermissionDetailDto {
+        id: name.into(),
+        name: name.into(),
+        display_name: name.into(),
+        description: String::new(),
+        created_by_user_id: String::new(),
+        owners_group_id: String::new(),
+        domain_id: String::new(),
+        domain_name: String::new(),
+        created_at: chrono::DateTime::default(),
+        allow_list: allow,
+        can_request_access: false,
+    }
+}
+
+fn group(
+    id: &str,
+    members: Vec<gauge::types::PrincipalRefDto>,
+) -> gauge::types::PermissionGroupDetailDto {
+    gauge::types::PermissionGroupDetailDto {
+        id: id.into(),
+        name: id.into(),
+        description: String::new(),
+        owner_users: Vec::new(),
+        members,
+        can_request_access: false,
+    }
+}
+
+fn actor(id: &str) -> PrincipalRef {
+    PrincipalRef {
+        kind: PrincipalKind::User,
+        id: id.into(),
+        label: id.into(),
+    }
+}
+
+#[test]
+fn permission_rows_group_by_resource_and_skip_other_kinds() {
+    let details = vec![
+        permission("test_job.nightly.Edit", vec![]),
+        permission("test_job.nightly.Run", vec![]),
+        permission("test_job.weekly.View", vec![]),
+        permission("other_kind.nightly.Edit", vec![]),
+        permission("test_job.nightly.Bogus", vec![]),
+    ];
+    let grouped = group_by_resource(JOB, &details);
+    assert_eq!(grouped.keys().collect::<Vec<_>>(), ["nightly", "weekly"]);
+    assert_eq!(grouped["nightly"].len(), 2);
+}
+
+#[test]
+fn the_actors_principals_include_nested_groups() {
+    let groups = vec![
+        group("team_a", vec![dto(GaugeKind::User, "noor")]),
+        group("parent", vec![dto(GaugeKind::Group, "team_a")]),
+        group("elsewhere", vec![dto(GaugeKind::User, "sam")]),
+    ];
+    let ids: Vec<String> = actor_principals(&actor("noor"), &groups, &HashMap::new())
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(ids, ["noor", "team_a", "parent"]);
+}
+
+/// The resources `who` owns, from `(resource, action, principal kind, principal id)` grants.
+/// An action of `"owner"` is an owners-group member.
+fn owned(
+    who: &PrincipalRef,
+    groups: &[gauge::types::PermissionGroupDetailDto],
+    rows: &[(&str, &str, GaugeKind, &str)],
+) -> Vec<String> {
+    let entry = ResourceKindEntry {
+        descriptor: JOB,
+        app: "Test",
+        href: |id| format!("/jobs/{id}"),
+        default_owner_group: Some("test.job.admins"),
+    };
+    // team_a is a managed team group, as Gauge's group list reports it in production.
+    let managed = HashMap::from([("team_a".to_string(), (2, false))]);
+    let principals = actor_principals(who, groups, &managed);
+    let mut by_resource: std::collections::BTreeMap<&str, Grants> = Default::default();
+    for (resource, action, kind, id) in rows {
+        let action = JOB.actions.iter().find(|a| a.as_str() == *action).copied();
+        add_grant(
+            by_resource.entry(resource).or_default(),
+            &owners_group_id(JOB, resource),
+            &dto(kind.clone(), id),
+            action,
+        );
+    }
+    let resources: Vec<(&str, Vec<uf_product::access::AccessEntry>)> = by_resource
+        .into_iter()
+        .map(|(r, g)| (r, entries_from_grants(&entry, g, &managed)))
+        .collect();
+    owned_resource_ids(
+        resources.iter().map(|(r, e)| (*r, e.as_slice())),
+        &principals,
+    )
+}
+
+#[test]
+fn owned_by_counts_direct_owners_and_team_editors_only() {
+    let groups = vec![group("team_a", vec![dto(GaugeKind::User, "sam")])];
+    let rows = [
+        // Noor owns nightly outright (owners-group member).
+        ("nightly", "owner", GaugeKind::User, "noor"),
+        // Team A can edit weekly; Sam is on Team A.
+        ("weekly", "Edit", GaugeKind::Group, "team_a"),
+        ("weekly", "Run", GaugeKind::Group, "team_a"),
+        ("weekly", "View", GaugeKind::Group, "team_a"),
+        // Ines can only run hourly.
+        ("hourly", "Run", GaugeKind::User, "ines"),
+        ("hourly", "View", GaugeKind::User, "ines"),
+        // The default-owner admin group edits and maintains daily.
+        ("daily", "Edit", GaugeKind::Group, "test.job.admins"),
+        ("daily", "Maintain", GaugeKind::Group, "test.job.admins"),
+    ];
+    assert_eq!(owned(&actor("noor"), &groups, &rows), ["nightly"]);
+    assert_eq!(owned(&actor("sam"), &groups, &rows), ["weekly"]);
+    assert!(owned(&actor("ines"), &groups, &rows).is_empty());
+    let admin_groups = vec![group("test.job.admins", vec![dto(GaugeKind::User, "root")])];
+    assert!(owned(&actor("root"), &admin_groups, &rows).is_empty());
 }
