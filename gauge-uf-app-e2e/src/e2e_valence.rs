@@ -232,6 +232,8 @@ impl HiggsValenceFactory for HiggsFactory {
 fn prepare_env() {
     valence::deletion::register_noop_deletion_dispatcher_for_tests();
     valence::clear_for_test();
+    // Queued deletes record a run; without the host platform crate, register its schema.
+    valence::deletion::register_deletion_run_schema_for_tests();
     // SAFETY: host boot only.
     unsafe {
         // Lets Lepton re-seal the lab admin's plaintext TOTP secret after a good code.
@@ -403,6 +405,12 @@ async fn seed_profile(id: &str, display_name: &str, valence: &Valence) {
         display_name.to_string(),
         now,
         now,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
         None,
     )
     .expect("build profile");
