@@ -404,6 +404,12 @@ async fn seed_profile(id: &str, display_name: &str, valence: &Valence) {
         now,
         now,
         None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
     )
     .expect("build profile");
     lepton_identity::generated::UserProfile::create(profile, valence, valence::use_!(r#"**Test:** Fixture **UserProfile** save for `e2e_valence` so the person picker specs can find seeded users by display name. CI and developers running the suite only."#))

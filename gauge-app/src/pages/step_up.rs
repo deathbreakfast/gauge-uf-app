@@ -46,6 +46,7 @@ fn window_request(action: &str) -> StepUpRequest {
     StepUpRequest {
         title: "Confirm it's you".to_string(),
         description: Some(confirm_sentence(action)),
+        action: None,
         policy: StepUpPolicy::Totp,
     }
 }
@@ -57,6 +58,7 @@ fn fresh_request(action: &str) -> StepUpRequest {
             "{} Super User changes need a fresh code, even if you typed one a minute ago.",
             confirm_sentence(action)
         )),
+        action: None,
         policy: StepUpPolicy::Totp,
     }
 }
